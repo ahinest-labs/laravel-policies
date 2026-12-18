@@ -8,6 +8,7 @@ use Ahinest\LaravelPolicies\Actions\CreateDraft;
 use Ahinest\LaravelPolicies\Actions\ModifyDraft;
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
 use Ahinest\LaravelPolicies\Exceptions\DocumentCleanupException;
+use Ahinest\LaravelPolicies\Tests\Fixtures\MinimalPdf;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\PdfStorage;
@@ -49,13 +50,7 @@ use Throwable;
  */
 final class DocumentTest extends PersistenceTestCase
 {
-    // PDF de una página vacía. Los saltos explícitos conservan los offsets de xref en Windows.
-    private const PDF = "%PDF-1.4\n"
-        . "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        . "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        . "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>\nendobj\n"
-        . "xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n"
-        . "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n184\n%%EOF\n";
+    private const PDF = MinimalPdf::CONTENT;
 
     private Policy $policy;
     private CreateDraft $create;

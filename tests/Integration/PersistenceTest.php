@@ -94,9 +94,13 @@ final class PersistenceTest extends PersistenceTestCase
 
         $version = $this->createVersion($policy);
         self::assertSame(PolicyVersionStatus::Draft, $version->status);
-        $version->update(['published_at' => '2026-01-01 08:00:00', 'effective_at' => '2026-01-02 12:00:00']);
+        // Prepara valores de lectura sin solicitar transiciones de dominio a una instancia.
+        DB::table('policy_versions')->where('id', $version->id)->update([
+            'published_at' => '2026-01-01 08:00:00',
+            'effective_at' => '2026-01-02 12:00:00',
+        ]);
         foreach (PolicyVersionStatus::cases() as $status) {
-            $version->update(['status' => $status]);
+            DB::table('policy_versions')->where('id', $version->id)->update(['status' => $status->value]);
             self::assertSame($status, $version->refresh()->status);
             self::assertSame($status->value, $version->getRawOriginal('status'));
         }

@@ -12,7 +12,7 @@
 
 Laravel Policies provides Eloquent models and migrations for legal policies, document versions and a history of decisions by subject. It includes provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
 
-The package stores private PDF documents and manages drafts. Publication, effective date rules, acceptance workflows, full immutability and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
+The package stores private PDFs, manages drafts and supports immediate and scheduled publication, archiving, withdrawal and historical queries. Acceptance workflows and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
 
 ## Requirements and compatibility
 
@@ -48,7 +48,7 @@ composer require ahinest/laravel-policies:dev-main
 
 Laravel discovers `Ahinest\LaravelPolicies\Providers\PoliciesServiceProvider` automatically. If discovery is disabled, register this class in `bootstrap/providers.php` (Laravel 11–13) or the `providers` array in `config/app.php` (Laravel 10).
 
-The provider registers migrations automatically. Review pending migrations and run the following command on the intended database. Rolling back the package migrations deletes the three tables and their data.
+The provider registers migrations automatically. Run the following command on the intended database, including on upgrade. The new migration adds nullable `ended_at` to `policy_versions` for archive and withdrawal times. Rolling it back loses those dates. Rolling back all migrations removes the tables and their data.
 
 ```bash
 php artisan migrate
@@ -88,7 +88,7 @@ __('policies::messages.title', [], 'es'); // 'Políticas legales'
 
 ### Persistence
 
-Use UTC for the application, the MariaDB session (`+00:00`) and all timestamps supplied to the models. After migration, create a policy using a code of your choice.
+Use a UTC session for MariaDB (`+00:00`). Publication, effective and end dates are normalized to UTC with second precision. Laravel can use another time zone. After migration, create a policy using a code of your choice.
 
 ```php
 use Ahinest\LaravelPolicies\Models\Policy;
@@ -132,6 +132,36 @@ Resolve `Ahinest\LaravelPolicies\Actions\ModifyDraft` from the container. `repla
 
 Storage and database changes are not atomic. The package attempts to discard a new file if persistence fails, and removes the old one only after commit. If `DocumentCleanupException` occurs, inspect the saved version and reconcile unreferenced files before retrying.
 
+### Publishing and effective dates
+
+After authorizing the operation, use the draft created above. The policy must be active and not soft deleted. Publication checks the file and SHA-256 under a database lock. Run these actions outside an existing transaction.
+
+```php
+use Ahinest\LaravelPolicies\Actions\PublishVersion;
+use Ahinest\LaravelPolicies\Services\VersionQueries;
+
+$publish = app(PublishVersion::class);
+$versions = app(VersionQueries::class);
+$published = $publish->execute($draft);
+$current = $versions->current('site-terms', 'en');
+$history = $versions->history('site-terms', 'en');
+```
+
+The example publishes immediately. For a different draft, pass a future `DateTimeInterface` as the second argument to `execute()`. The version becomes `published` immediately and takes effect at `effective_at`. Earlier dates and duplicate effective seconds for the same policy and locale are rejected. No scheduler is required.
+
+| `VersionQueries` | Result |
+| --- | --- |
+| `current($code, $locale, $at = null)` | Effective version or `null` at the given instant, defaulting to now. |
+| `currentAll($at = null)` | At most one effective version per policy and locale. |
+| `scheduled($code = null, $locale = null)` | Upcoming published versions, earliest first. |
+| `history($code, $locale = null)` | All publications, newest first, including terminal states and inactive or deleted policies. Restrict this administrative query. |
+
+Resolve `Ahinest\LaravelPolicies\Actions\EndPublication` from the container. `archive($version)` requires a published version that is not currently effective. `withdraw($version)` can also end an effective version. Both preserve the PDF, original dates and existing decisions. `archived` and `withdrawn` are final. No automatic archiving occurs.
+
+The most recent effective date wins, regardless of version labels. A cancellation before entry preserves the previous version. Ending a version at or after entry leaves a gap until the next effective date. Reference queries use the current policy visibility and return the stored status. They cannot reconstruct past policy activation or missing historical end dates.
+
+Use the actions for all transitions. Eloquent instance checks block edits and deletion after publication. Query Builder, bulk writes, silent operations that skip events and direct SQL can bypass protections. Restrict direct database and disk access. On a conflict, reload the version before deciding whether to retry.
+
 ## Testing
 
 From the package root, use PHP 8.3 and Composer 2.11. Pint has its own dependencies.
@@ -148,6 +178,8 @@ composer lint
 Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable local instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Each test runs and rolls back migrations.
 
 On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. No live S3 service was tested.
+
+Publication tests passed on SQLite with Laravel 10.50.5 and 13.48.0, and on MariaDB with Laravel 13.48.0. The regular suite simulates stale instances. With the isolated MariaDB environment above, run `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` separately to check contention across two independent sessions.
 
 ## Changelog
 

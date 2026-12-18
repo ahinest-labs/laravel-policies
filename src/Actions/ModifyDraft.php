@@ -7,6 +7,7 @@ namespace Ahinest\LaravelPolicies\Actions;
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\PdfStorage;
+use Ahinest\LaravelPolicies\Services\VersionLock;
 use Illuminate\Http\UploadedFile;
 use LogicException;
 use RuntimeException;
@@ -17,14 +18,15 @@ use RuntimeException;
  * - __construct() recibe el almacenamiento privado.
  * - replace() sustituye el archivo tras verificar la versión actual.
  * - delete() elimina el registro antes de retirar el archivo.
- * - current() valida el estado persistido y detecta copias obsoletas.
+ * - current() detecta copias obsoletas antes de transferir archivos.
+ * - assertEditable() valida el estado persistido y la ausencia de historial.
  */
 final class ModifyDraft
 {
     /**
      * Delega la escritura, verificación y compensación al almacenamiento.
      */
-    public function __construct(private readonly PdfStorage $storage)
+    public function __construct(private readonly PdfStorage $storage, private readonly VersionLock $lock = new VersionLock())
     {
     }
 
@@ -35,8 +37,8 @@ final class ModifyDraft
     {
         $original = $this->current($version);
         $persist = function (array $metadata) use ($original): PolicyVersion {
-            return $original->getConnection()->transaction(function () use ($original, $metadata) {
-                $draft = $this->current($original, true);
+            return $this->lock->run($original, function (PolicyVersion $draft) use ($metadata) {
+                $this->assertEditable($draft);
                 if (!$draft->update($metadata)) {
                     throw new RuntimeException('Se canceló la actualización del borrador.');
                 }
@@ -59,8 +61,9 @@ final class ModifyDraft
     public function delete(PolicyVersion $version): void
     {
         $original = $this->current($version);
-        $original->getConnection()->transaction(function () use ($original): void {
-            if (!$this->current($original, true)->delete()) {
+        $this->lock->run($original, function (PolicyVersion $draft): void {
+            $this->assertEditable($draft);
+            if (!$draft->delete()) {
                 throw new RuntimeException('Se canceló la eliminación del borrador.');
             }
         });
@@ -69,24 +72,19 @@ final class ModifyDraft
     }
 
     /**
-     * Relee la fila antes de la carga y bajo bloqueo al confirmar el cambio.
+     * Relee la fila antes de transferir un documento nuevo.
      *
      * @throws LogicException Si el documento cambió o la versión ya no admite modificaciones.
      */
-    private function current(PolicyVersion $version, bool $lock = false): PolicyVersion
+    private function current(PolicyVersion $version): PolicyVersion
     {
         $query = PolicyVersion::onWriteConnection();
-        if ($lock) {
-            $query->lockForUpdate();
-        } elseif ($query->getConnection()->transactionLevel() !== 0) {
+        if ($query->getConnection()->transactionLevel() !== 0) {
             throw new LogicException('La modificación requiere una transacción propia.');
         }
 
         $current = $query->findOrFail($version->getRawOriginal('id'));
-        if ($current->status !== PolicyVersionStatus::Draft || $current->published_at !== null
-            || $current->acceptances()->exists()) {
-            throw new LogicException('Solo se permiten borradores sin publicación ni historial.');
-        }
+        $this->assertEditable($current);
 
         // Cada reemplazo recibe una ruta nueva, incluso si ambos PDF son idénticos.
         foreach (['disk', 'file_path', 'policy_id', 'locale'] as $attribute) {
@@ -96,5 +94,17 @@ final class ModifyDraft
         }
 
         return $current;
+    }
+
+    /**
+     * Repite el control bajo bloqueo para cubrir cambios durante la transferencia.
+     */
+    private function assertEditable(PolicyVersion $current): void
+    {
+        if ($current->status !== PolicyVersionStatus::Draft || $current->published_at !== null
+            || $current->effective_at !== null || $current->ended_at !== null
+            || $current->acceptances()->useWritePdo()->exists()) {
+            throw new LogicException('Solo se permiten borradores sin publicación ni historial.');
+        }
     }
 }

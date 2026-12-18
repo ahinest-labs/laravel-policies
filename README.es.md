@@ -12,7 +12,7 @@
 
 Laravel Policies ofrece modelos Eloquent y migraciones para políticas legales, versiones de documentos e historial de decisiones por sujeto. Incluye descubrimiento del proveedor, configuración publicable y traducciones. La versión 1.0.0 aún no se ha publicado.
 
-El paquete almacena documentos PDF privados y gestiona borradores. Quedan pendientes la publicación, las reglas de vigencia, los procesos de aceptación, la inmutabilidad integral y los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
+El paquete almacena PDF privados y permite gestionar borradores, publicar con vigencia inmediata o futura, archivar, retirar y consultar el historial. Quedan pendientes los procesos de aceptación y los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
 
 ## Requisitos y compatibilidad
 
@@ -48,7 +48,7 @@ composer require ahinest/laravel-policies:dev-main
 
 Laravel descubre `Ahinest\LaravelPolicies\Providers\PoliciesServiceProvider` automáticamente. Si el descubrimiento está desactivado, registra esta clase en `bootstrap/providers.php` (Laravel 11–13) o en el arreglo `providers` de `config/app.php` (Laravel 10).
 
-El proveedor registra las migraciones automáticamente. Revisa las migraciones pendientes y ejecuta el siguiente comando en la base de datos prevista. Revertir las migraciones del paquete elimina las tres tablas y sus datos.
+El proveedor registra las migraciones automáticamente. Ejecuta el siguiente comando en la base de datos prevista, también al actualizar. La nueva migración añade la columna opcional `ended_at` a `policy_versions` para registrar cuándo se archivó o retiró cada versión. Revertirla elimina esas fechas. Revertir todas las migraciones elimina las tablas y sus datos.
 
 ```bash
 php artisan migrate
@@ -88,7 +88,7 @@ __('policies::messages.title', [], 'es'); // 'Políticas legales'
 
 ### Persistencia
 
-Usa UTC en la aplicación, en la sesión de MariaDB (`+00:00`) y en las fechas que asignes a los modelos. Después de migrar, crea una política con un código de tu elección.
+Usa una sesión UTC en MariaDB (`+00:00`). Las fechas de publicación, vigencia y finalización se normalizan a UTC con precisión de segundos. Laravel puede usar otra zona horaria. Después de migrar, crea una política con un código de tu elección.
 
 ```php
 use Ahinest\LaravelPolicies\Models\Policy;
@@ -132,6 +132,36 @@ Resuelve `Ahinest\LaravelPolicies\Actions\ModifyDraft` desde el contenedor. `rep
 
 El almacenamiento y la base de datos no comparten una transacción atómica. El paquete intenta descartar la copia nueva si falla la persistencia y retira la anterior solo después de confirmar el cambio. Ante `DocumentCleanupException`, comprueba la versión guardada y concilia los archivos sin referencias antes de reintentar.
 
+### Publicación y vigencia
+
+Tras autorizar la operación, usa el borrador del ejemplo anterior. La política debe estar activa y sin borrado lógico. La publicación verifica el archivo y el SHA-256 bajo bloqueo de base de datos. Ejecuta estas acciones fuera de una transacción existente.
+
+```php
+use Ahinest\LaravelPolicies\Actions\PublishVersion;
+use Ahinest\LaravelPolicies\Services\VersionQueries;
+
+$publish = app(PublishVersion::class);
+$versions = app(VersionQueries::class);
+$published = $publish->execute($draft);
+$current = $versions->current('site-terms', 'en');
+$history = $versions->history('site-terms', 'en');
+```
+
+El ejemplo publica con vigencia inmediata. Para otro borrador, pasa un `DateTimeInterface` futuro como segundo argumento de `execute()`. La versión queda en estado `published` al publicarla y entra en vigor en `effective_at`. Se rechazan fechas anteriores y dos publicaciones con el mismo segundo de vigencia para la misma política e idioma. No se requiere un programador de tareas.
+
+| `VersionQueries` | Resultado |
+| --- | --- |
+| `current($code, $locale, $at = null)` | Versión vigente o `null` en el instante indicado, por defecto ahora. |
+| `currentAll($at = null)` | Como máximo una versión vigente por política e idioma. |
+| `scheduled($code = null, $locale = null)` | Publicaciones futuras, primero la más próxima. |
+| `history($code, $locale = null)` | Todas las publicaciones, primero las más recientes, incluidos los estados terminales y las políticas inactivas o eliminadas. Restringe esta consulta administrativa. |
+
+Resuelve `Ahinest\LaravelPolicies\Actions\EndPublication` desde el contenedor. `archive($version)` exige una versión publicada que no esté vigente. `withdraw($version)` permite retirar también una versión vigente. Ambas operaciones conservan el PDF, las fechas originales y las decisiones existentes. `archived` y `withdrawn` son definitivos. El archivo nunca es automático.
+
+Prevalece la última entrada en vigor, independientemente del número de versión. Una cancelación previa al inicio conserva la anterior. Terminar una versión al entrar en vigor o después deja un intervalo sin vigencia hasta la próxima entrada. Las consultas por fecha usan la visibilidad actual de la política y devuelven el estado almacenado. No reconstruyen la activación histórica de la política ni fechas finales ausentes.
+
+Usa las acciones para todas las transiciones. Las comprobaciones de instancia de Eloquent impiden editar o eliminar una versión publicada. Query Builder, las escrituras masivas, las operaciones silenciosas que omiten eventos y el SQL directo pueden eludir protecciones. Restringe el acceso directo a la base de datos y al disco. Ante un conflicto, vuelve a consultar la versión antes de decidir si reintentas la operación.
+
 ## Pruebas
 
 Desde la raíz del paquete, usa PHP 8.3 y Composer 2.11. Pint tiene sus propias dependencias.
@@ -148,6 +178,8 @@ composer lint
 Las pruebas de persistencia usan SQLite en memoria por defecto. Para MariaDB, usa una instancia local desechable con una base vacía `laravel_policies_test` y un usuario `policies_test` limitado a esa base. Define `POLICIES_TEST_MARIADB_PORT` y `POLICIES_TEST_MARIADB_PASSWORD` para el proceso de pruebas. Cada prueba ejecuta y revierte las migraciones.
 
 Con PHP 8.3.37, las pruebas de persistencia y documentos pasaron en SQLite 3.54.1 (Laravel 10.50.5 y 13.48.0) y en MariaDB 10.11.19 (Laravel 13.48.0). Las pruebas documentales usan discos simulados. Una aplicación aislada de Laravel 13 comprobó el disco local. No se probó un servicio S3 real.
+
+Las pruebas de publicación pasaron en SQLite con Laravel 10.50.5 y 13.48.0, y en MariaDB con Laravel 13.48.0. La suite habitual simula instancias desactualizadas. Con el entorno aislado de MariaDB indicado, ejecuta por separado `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` para verificar la contención entre dos sesiones independientes.
 
 ## Historial de cambios
 

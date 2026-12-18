@@ -53,7 +53,7 @@ final class CreateDraft
         $persist = function (array $metadata) use ($connection, $policyId, $title, $version, $locale): PolicyVersion {
             return $connection->transaction(function () use ($policyId, $title, $version, $locale, $metadata) {
                 // La política pudo desactivarse o eliminarse durante la transferencia.
-                $policy = Policy::where('is_active', true)->lockForUpdate()->findOrFail($policyId);
+                $policy = Policy::onWriteConnection()->where('is_active', true)->lockForUpdate()->findOrFail($policyId);
                 $draft = $policy->versions()->make([
                     ...$metadata,
                     'title' => $title,

@@ -28,7 +28,7 @@ Las tres tablas tienen una clave primaria `id` bigint autoincremental. En SQLite
 - `title` (255), `version` (50) y `locale` (10) describen la versión. La combinación `(policy_id, version, locale)` es única.
 - `disk` (100), `file_path` (1024), `file_size` (bigint sin signo, en bytes) y `checksum` (64 caracteres para SHA-256) almacenan metadatos. Guardar la fila no lee ni valida archivos.
 - `status` es una cadena de hasta 20 caracteres con valor inicial `draft`. El cast `PolicyVersionStatus` admite `draft`, `published`, `archived` y `withdrawn`.
-- `published_at` y `effective_at` son fechas opcionales. Incluye `created_at` y `updated_at`. Los índices de consulta son `(policy_id, locale, status, effective_at)` y `(status, effective_at)`.
+- `published_at` indica la publicación, `effective_at` el inicio previsto y `ended_at` el archivo o la retirada. Las tres fechas son nulas en un borrador. Incluye `created_at` y `updated_at`. Los índices de consulta son `(policy_id, locale, status, effective_at)` y `(status, effective_at)`.
 
 ### `policy_acceptances` · `PolicyAcceptance`
 
@@ -40,7 +40,7 @@ Las tres tablas tienen una clave primaria `id` bigint autoincremental. En SQLite
 
 ## Fechas y motores
 
-Usar UTC en Laravel y en la sesión de MariaDB (`+00:00`). Convertir los instantes a UTC antes de asignarlos. Los campos temporales tienen precisión de segundos y no conservan el huso original. SQLite requiere claves foráneas activas. En MariaDB se usa InnoDB con `utf8mb4`. La comparación de códigos, versiones e idiomas depende de la intercalación de la base de datos.
+Las acciones aceptan `DateTimeInterface` y normalizan los instantes a UTC con precisión de segundos. El cast `UtcDateTime` recupera las tres fechas de negocio como Carbon en UTC, aunque Laravel use otro huso. La sesión de MariaDB debe trabajar en `+00:00` para que sus columnas TIMESTAMP no efectúen otra conversión. El paquete no cambia la configuración global. Las marcas administrativas de Eloquent conservan el comportamiento de la aplicación. SQLite requiere claves foráneas activas. En MariaDB se usa InnoDB con `utf8mb4`. La comparación de códigos, versiones e idiomas depende de la intercalación de la base de datos.
 
 ## Gestión documental
 
@@ -61,7 +61,7 @@ El contenedor resuelve las acciones y los servicios por constructor. Se usan `il
 ### Acciones sobre borradores
 
 - `CreateDraft::execute($policyId, $title, $version, $locale, $file)` devuelve una `PolicyVersion` en estado `draft`. Comprueba la política antes de transferir el archivo y vuelve a consultarla bajo bloqueo dentro de la transacción. La política debe existir, estar activa y conservarse sin borrado lógico.
-- `ModifyDraft::replace($version, $file)` devuelve otra instancia de la misma fila con la nueva ubicación y huella. `ModifyDraft::delete($version)` elimina la fila. Ambas operaciones consultan el estado persistido, exigen `draft`, `published_at` nulo y ausencia de historial. Las acciones dependen de que la aplicación conserve la evidencia de publicación.
+- `ModifyDraft::replace($version, $file)` devuelve otra instancia de la misma fila con la nueva ubicación y huella. `ModifyDraft::delete($version)` elimina la fila. Ambas operaciones consultan el estado persistido, exigen `draft`, las tres fechas de negocio nulas y ausencia de historial.
 - La segunda lectura usa `lockForUpdate()` y compara ubicación, política e idioma con los valores originales de la instancia. Una ruta nueva invalida copias anteriores. MariaDB usa el bloqueo de fila de InnoDB. SQLite arbitra las escrituras a nivel de base de datos y puede devolver un error de bloqueo. Tras un conflicto se debe consultar de nuevo la versión antes de decidir si se reintenta.
 
 ### Integridad, errores y limpieza
@@ -76,8 +76,40 @@ El disco y la base de datos no comparten una transacción. Un corte de proceso, 
 
 Para S3 o servicios compatibles, la aplicación instala el adaptador de su versión de Laravel y define el disco en `config/filesystems.php`, con credenciales, región, bucket y endpoint del proveedor. Debe permitir comprobar existencia, escribir, leer y eliminar en el prefijo autorizado, mantener el acceso privado y soportar la lectura inmediata de la copia. Verificar permisos, visibilidad y compatibilidad del proveedor antes de usarlo. En Windows verificar las ACL de la raíz local, ya que los bits de permisos Unix no las representan.
 
+## Publicación y terminación
+
+| Acción | Transición | Condiciones |
+| --- | --- | --- |
+| `PublishVersion::execute($version, $effectiveAt = null)` | `draft → published` | Política activa sin borrado lógico, borrador inédito, archivo presente con tamaño y SHA-256 correctos. |
+| `EndPublication::archive($version)` | `published → archived` | La publicación no puede estar vigente. Programar una sucesora no autoriza archivar la actual. |
+| `EndPublication::withdraw($version)` | `published → withdrawn` | Admite publicaciones programadas, vigentes o sustituidas. |
+
+Las acciones devuelven una instancia actualizada. Los dos estados terminales son definitivos. No se modifica el PDF ni su ubicación, huella, tamaño, identidad, fechas originales o decisiones asociadas. El archivo y la retirada son explícitos. Una publicación nueva no cambia el estado de las anteriores.
+
+La fecha de publicación se toma tras verificar el documento. La vigencia predeterminada es ese mismo instante. Se rechazan fechas anteriores y se reserva cada segundo de vigencia por política e idioma, incluso tras terminar una publicación. Una fecha futura conserva el estado `published` sin adelantar la sustitución.
+
+### Consulta dinámica
+
+El servicio `VersionQueries` usa la conexión de escritura para consultar los datos más recientes.
+
+- `current($code, $locale, $at = null)` devuelve una versión o `null`. `currentAll($at = null)` devuelve una colección con una versión como máximo por política e idioma. Sin referencia se usa ahora.
+- `scheduled($code = null, $locale = null)` lista las publicaciones futuras no terminadas, primero la más próxima. Las consultas de vigencia y programación excluyen políticas actualmente inactivas o eliminadas.
+- `history($code, $locale = null)` incluye publicaciones programadas, anteriores y terminales, incluso si la política está inactiva o eliminada. Es una consulta administrativa ordenada por publicación e identificador descendentes. La aplicación debe autorizar el acceso.
+
+Para cada política e idioma, una subconsulta selecciona la última entrada con publicación y vigencia no posteriores a la referencia. Se ordena por `effective_at` y se desempata por `id`, ambos descendentes. El número de versión es una etiqueta. Se excluyen las cancelaciones con `ended_at < effective_at` porque nunca desplazaron a la anterior. Solo después de elegir la entrada se comprueba si seguía abierta en la fecha solicitada. Si terminó en ese instante o antes, hay un intervalo sin vigencia. No se busca una publicación anterior. Una retirada exactamente al inicio se considera una terminación en ese mismo segundo.
+
+La migración adicional incorpora únicamente `ended_at`. El estado identifica cuál de los dos finales ocurrió y no hay reaperturas, por lo que basta una fecha. Sin ella sería imposible distinguir una cancelación anticipada de una retirada posterior. Revertir esta migración pierde esa información. Una fila terminal antigua sin fecha queda fuera de la vigencia y puede impedir recuperar una anterior. No se inventan fechas con `updated_at`. Solo las publicaciones con fechas completas permiten reconstruir la secuencia. La consulta devuelve el estado persistido actual y no reconstruye cambios históricos de activación, código o borrado de la política.
+
+### Concurrencia e inmutabilidad
+
+Las acciones se invocan fuera de una transacción externa. `VersionLock::run()` bloquea primero la política y después la versión, usando la conexión de escritura. Comprueba la identidad y los metadatos originales frente a la fila bloqueada. `CreateDraft` también bloquea primero la política. `ModifyDraft` mantiene la transferencia fuera de la transacción y vuelve a verificar el borrador bajo estos mismos bloqueos al confirmar.
+
+`PublishVersion` verifica el PDF con `PdfStorage::verify()` dentro del bloqueo. Otras publicaciones de la política esperan antes de comprobar los conflictos. Una latencia elevada del disco prolongará el bloqueo. InnoDB proporciona exclusión por filas. SQLite puede rechazar al escritor concurrente con un error de bloqueo. Después de un conflicto hay que volver a consultar los datos. Los bloqueos de base de datos no impiden cambios externos en el disco.
+
+Una instancia de `PolicyVersion` se crea como borrador. Las escrituras y eliminaciones ordinarias comprueban los atributos y la fila persistida e incluyen la condición de borrador en el SQL. Las transiciones autorizadas usan actualizaciones condicionadas dentro de las acciones. Query Builder, actualizaciones y eliminaciones masivas y SQL directo pueden eludir las protecciones de instancia. Las operaciones silenciosas omiten eventos, incluido el control de creación. Aunque las escrituras que pasan por `setKeysForSaveQuery()` conservan el filtro, no se garantiza la protección de todas las vías silenciosas. Restringir permisos de escritura y acceso directo al disco y a la base de datos.
+
 ## Alcance aprobado para fases posteriores
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores las reglas de publicación, vigencia y aceptación, y la integración web y REST. La inmutabilidad integral de versiones publicadas y entradas del historial sigue pendiente.
+El [plan de trabajo](ROADMAP.md) reserva para fases posteriores las reglas de aceptación, la inmutabilidad del historial de decisiones y la integración web y REST.
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

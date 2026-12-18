@@ -70,7 +70,7 @@ final class PdfStorage
      */
     public function verify(int $versionId): bool
     {
-        $version = PolicyVersion::findOrFail($versionId);
+        $version = PolicyVersion::onWriteConnection()->findOrFail($versionId);
         $disk = $this->disk($version->disk, $version->file_path);
 
         return $disk->fileExists($version->file_path)
