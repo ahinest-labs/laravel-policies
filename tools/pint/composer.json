@@ -1,0 +1,9 @@
+{
+    "name": "ahinest/laravel-policies-pint",
+    "description": "Isolated code style checks for Laravel Policies.",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "laravel/pint": "^1.33"
+    }
+}
