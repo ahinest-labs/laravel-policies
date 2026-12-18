@@ -122,6 +122,8 @@ La [guía de la API](API.es.md) detalla las 26 rutas, sus parámetros, Gates, ej
 
 Activa por separado `POLICIES_API_ACCEPTANCES_ENABLED` y `POLICIES_API_ADMIN_ENABLED`. Configura el middleware y el guard de tu aplicación. Ambos grupos requieren un sujeto autenticado persistido. La administración exige además un Gate explícito por operación. Reconstruye las cachés de configuración y rutas después de los cambios.
 
+Las rutas personales ocultan borradores y publicaciones futuras sin historial propio con 404. Una versión que perdió vigencia conserva el 409 al aceptar o rechazar. Laravel recibe diagnósticos resumidos de los fallos internos capturados por el paquete. Revisa el contexto que añade el manejador de tu aplicación y restringe el acceso a los registros.
+
 ## Uso
 
 Con la configuración predeterminada, ejecuta estas llamadas después del arranque de Laravel.

@@ -6,11 +6,14 @@ namespace Ahinest\LaravelPolicies\Tests\Integration;
 
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
 use Ahinest\LaravelPolicies\DTOs\DecisionContext;
+use Ahinest\LaravelPolicies\Http\PdfDelivery;
 use Ahinest\LaravelPolicies\Http\PolicyCode;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Tests\Fixtures\MinimalPdf;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use RuntimeException;
+use Throwable;
 
 /**
  * Comprueba las páginas y los bytes entregados por el núcleo HTTP de Laravel.
@@ -32,6 +36,7 @@ use RuntimeException;
  * - testUnavailableFiles() rechaza archivos ausentes o alterados y oculta los errores.
  * - testSnapshot() verifica el cierre del origen y la identidad de los bytes servidos.
  * - testEffectiveChange() cambia la vigencia durante la lectura y antes del envío.
+ * - testSecurityPdfDiagnostics() comprueba los fallos antes y después de enviar las cabeceras.
  * - remote() simula el acceso secuencial a un almacenamiento externo.
  */
 final class PublicWebTest extends PersistenceTestCase
@@ -283,6 +288,41 @@ final class PublicWebTest extends PersistenceTestCase
         $response = $this->get('/policies/terms/es/pdf')->assertOk();
         $this->api->withdrawVersion($next);
         self::assertSame('', $response->streamedContent());
+    }
+
+    /**
+     * Una retirada normal no genera diagnósticos. Los errores internos nunca se insertan en el PDF.
+     */
+    public function testSecurityPdfDiagnostics(): void
+    {
+        $reports = [];
+        app(ExceptionHandler::class)->reportable(static function (Throwable $failure) use (&$reports): bool {
+            $reports[] = $failure;
+
+            return false;
+        });
+        $this->get('/policies/terms/es/pdf')->assertNotFound();
+        self::assertSame([], $reports);
+        $version = $this->publish('Terms');
+        $calls = 0;
+        $response = app(PdfDelivery::class)->stream(Request::create('/'), static function () use ($version, &$calls) {
+            return ++$calls === 3 ? throw new RuntimeException('private-secret') : $version;
+        });
+        ob_start();
+        try {
+            $response->sendContent();
+            self::assertSame('', ob_get_contents());
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->remote()->shouldReceive('readStream')->once()->andThrow(new RuntimeException('private-secret'));
+        $this->get('/policies/terms/es/download')->assertNotFound()->assertContent('');
+        self::assertCount(2, $reports);
+        foreach ($reports as $report) {
+            self::assertNull($report->getPrevious());
+            self::assertStringNotContainsString('private-secret', $report->getMessage());
+        }
     }
 
     /**

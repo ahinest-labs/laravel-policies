@@ -36,4 +36,8 @@
 
 ### Fixed
 
+- Personal decision requests now return 404 for drafts and future publications without personal history. A previously effective publication that is no longer current still produces a 409 conflict.
+- JSON error conversion preserves relevant authentication and rate limit headers.
+- Internal API and PDF failures and warnings after commit are reported to Laravel with limited diagnostic information. A reporting failure preserves the operation result.
+
 - Acceptance queries and retries now match the exact morph type and subject ID. Database collations that ignore case or accents could cause one subject to receive another subject’s decision. No migration is required.

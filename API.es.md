@@ -65,6 +65,7 @@ Añade cada ruta a `/api/policies`. La primera fila usa solo el prefijo. Antepon
 ## Referencia de campos
 
 - `{id}` es el identificador numérico positivo de política o versión que indica la ruta. Usa la versión concreta presentada al sujeto. Aceptar o rechazar una versión que perdió vigencia devuelve 409. Es posible retirar una aceptación histórica. Repetir una decisión idéntica devuelve la entrada existente según las reglas del dominio. Si no hay decisión propia, la consulta individual devuelve `null` para versiones vigentes y 404 para las demás.
+- En `me/versions/{id}`, la consulta y las tres decisiones devuelven el mismo 404 para un ID inexistente, un borrador, una publicación futura o una programación cancelada antes de entrar en vigor si el sujeto no tiene historial propio. Una publicación que alcanzó su fecha de vigencia y luego fue sustituida o retirada conserva el 409 al aceptar o rechazar. La retirada exige una aceptación propia y conserva la idempotencia.
 - Para `{code}`, usa `PolicyCode::segment()`. Conserva letras ASCII, dígitos, guiones y guiones bajos. Los demás códigos se representan con `~` seguido de los bytes UTF-8 en hexadecimal minúsculo. El JSON contiene el código original. Los idiomas como `es`, `en-US` o `zh_Hant` se normalizan sin sustituciones.
 - `page` comienza en 1 (1–1.000.000) y `per_page` en 20 (1–100). El historial comienza por las decisiones más recientes. Filtra por `accepted`, `declined` o `withdrawn`. El estado de versión admite `draft`, `published`, `archived` o `withdrawn`. Los indicadores de consulta de políticas admiten 0 o 1. Por defecto el listado omite las políticas borradas.
 - La creación requiere `code` único e inmutable (100 caracteres) y `name` (255). Se pueden editar `name`, `description` con valor nulo permitido (65.535 bytes UTF-8) y los booleanos JSON `is_active`, `requires_acceptance`, `requires_reacceptance`. El borrado conserva la reserva del código.
@@ -149,6 +150,8 @@ En rutas reconocidas, los errores incluyen `error.code` estable y `error.message
 | 429 | `rate_limited` | Límite de solicitudes |
 | 500 | `request_failed` | Error interno |
 | 503 | `unavailable` | Almacenamiento, integridad o servicio no disponible |
+
+Al convertir excepciones a JSON se conservan, si existen, `WWW-Authenticate` en 401, `Allow` en 405, `Retry-After` en 429 y 503 y las cabeceras de límites admitidas en 429. La API mantiene `application/json`, `nosniff` y `private, no-store`. La aplicación decide los métodos de autenticación y los límites.
 
 **Si la escritura quedó confirmada con advertencias, no repitas la operación.** HTTP 200 sustituye la respuesta de éxito habitual, incluso en eliminaciones. Actualiza el recurso o listado y concilia los efectos de los listeners (`event_failed`) o los archivos obsoletos (`cleanup_failed`). Pueden aparecer ambas advertencias. Un fallo de operación seguido de un fallo de compensación devuelve 503 sin confirmación. Investiga resultados inciertos antes de reintentar.
 

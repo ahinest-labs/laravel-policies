@@ -122,6 +122,8 @@ The [API guide](API.md) covers the 26 routes, parameters, Gates, SPA examples an
 
 Enable `POLICIES_API_ACCEPTANCES_ENABLED` and `POLICIES_API_ADMIN_ENABLED` independently. Configure your application's middleware and guard. Both groups require an authenticated, persisted subject. Administration also requires an explicit Gate for each operation. Rebuild configuration and route caches after changes.
 
+Personal routes return 404 for drafts and future publications without personal history. Accepting or declining a previously effective version that is no longer current still returns 409. Laravel receives summaries of internal failures caught by the package. Review context added by your application handler and restrict log access.
+
 ## Usage
 
 With the default configuration, run these calls after Laravel boots.

@@ -94,8 +94,8 @@ final class PdfDelivery
                     fpassthru($copy);
                 }
             } catch (Throwable) {
-                // Con cabeceras enviadas se interrumpe el cuerpo sin insertar detalles internos en el PDF.
-                return;
+                // Las cabeceras ya salieron. No insertar detalles internos en el cuerpo.
+                HttpDiagnostics::report('pdf_stream_failed');
             } finally {
                 fclose($copy);
             }

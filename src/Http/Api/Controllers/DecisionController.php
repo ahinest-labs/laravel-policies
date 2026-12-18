@@ -6,6 +6,7 @@ namespace Ahinest\LaravelPolicies\Http\Api\Controllers;
 
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
 use Ahinest\LaravelPolicies\Enums\PolicyAcceptanceAction;
+use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
 use Ahinest\LaravelPolicies\Http\Api\ApiErrors;
 use Ahinest\LaravelPolicies\Http\Api\Requests\DecisionRequest;
 use Ahinest\LaravelPolicies\Http\Api\Resources\DecisionResource;
@@ -14,6 +15,8 @@ use Ahinest\LaravelPolicies\Http\PublicVersions;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\AcceptanceQueries;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Gestiona exclusivamente las decisiones del sujeto autenticado.
@@ -24,7 +27,7 @@ use Illuminate\Http\JsonResponse;
  * - show() consulta la última decisión sobre una versión.
  * - accept() y decline() envían la versión presentada a la acción de dominio.
  * - withdraw() permite retirar una aceptación histórica.
- * - version() resuelve la identidad original sin sustituciones.
+ * - version() oculta borradores y programaciones sin historial propio.
  */
 final class DecisionController extends ApiController
 {
@@ -82,7 +85,9 @@ final class DecisionController extends ApiController
      */
     public function accept(DecisionRequest $request, int $id): JsonResponse
     {
-        return $this->data(new DecisionResource($this->policies->accept($request->subject(), $this->version($id), $request->context())));
+        $version = $this->version($id, $request);
+
+        return $this->data(new DecisionResource($this->policies->accept($request->subject(), $version, $request->context())));
     }
 
     /**
@@ -90,7 +95,9 @@ final class DecisionController extends ApiController
      */
     public function decline(DecisionRequest $request, int $id): JsonResponse
     {
-        return $this->data(new DecisionResource($this->policies->decline($request->subject(), $this->version($id), $request->context())));
+        $version = $this->version($id, $request);
+
+        return $this->data(new DecisionResource($this->policies->decline($request->subject(), $version, $request->context())));
     }
 
     /**
@@ -98,16 +105,32 @@ final class DecisionController extends ApiController
      */
     public function withdraw(DecisionRequest $request, int $id): JsonResponse
     {
-        $decision = $this->policies->withdrawAcceptance($request->subject(), $this->version($id), $request->context());
+        $version = $this->version($id, $request);
+        $decision = $this->policies->withdrawAcceptance($request->subject(), $version, $request->context());
 
         return $this->data(new DecisionResource($decision));
     }
 
     /**
-     * No se selecciona una sucesora si cambia la publicación.
+     * En escrituras, una versión que alcanzó su fecha de vigencia puede generar un conflicto.
+     * El dominio decide bajo bloqueo si todavía es admisible la operación.
      */
-    private function version(int $id): PolicyVersion
+    private function version(int $id, ?DecisionRequest $write = null): PolicyVersion
     {
-        return PolicyVersion::onWriteConnection()->findOrFail($id);
+        $version = PolicyVersion::onWriteConnection()->findOrFail($id);
+        if ($write === null) {
+            return $version;
+        }
+
+        $now = Carbon::now('UTC');
+        $started = $version->status !== PolicyVersionStatus::Draft
+            && $version->published_at?->lte($now) && $version->effective_at?->lte($now)
+            && ($version->ended_at === null || $version->ended_at->gte($version->effective_at));
+
+        if (!$started && $this->policies->latestDecision($write->subject(), $version) === null) {
+            throw new NotFoundHttpException();
+        }
+
+        return $version;
     }
 }

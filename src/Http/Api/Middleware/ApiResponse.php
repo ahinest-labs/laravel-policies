@@ -28,13 +28,15 @@ final class ApiResponse
             $id = $request->route('id');
             $response = $id !== null && (string) (int) $id !== $id ? ApiErrors::error(404) : $next($request);
             if (($response->exception ?? null) instanceof Throwable) {
-                $response = ApiErrors::from($response->exception);
+                // La canalización de Laravel ya remitió esta excepción al manejador.
+                $response = ApiErrors::from($response->exception, $response);
             }
         } catch (Throwable $failure) {
             $response = ApiErrors::from($failure);
         }
 
         $response->headers->set('Cache-Control', PublicVersions::CACHE_CONTROL);
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
 
         return $response;
     }

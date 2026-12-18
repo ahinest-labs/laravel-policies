@@ -36,4 +36,8 @@
 
 ### Corregido
 
+- Las decisiones personales devuelven 404 ante borradores y publicaciones futuras sin historial propio. Se conserva el conflicto 409 al perder vigencia una publicación.
+- La conversión de errores a JSON conserva las cabeceras pertinentes de autenticación y límites de solicitudes.
+- Los fallos internos de API y PDF y las advertencias tras la confirmación se comunican a Laravel con diagnósticos resumidos. Un fallo del diagnóstico conserva el resultado de la operación.
+
 - Las consultas de aceptación y los reintentos ahora exigen coincidencia exacta del tipo polimórfico y el identificador. Las intercalaciones que ignoran mayúsculas o acentos podían devolver la decisión de otro sujeto. No se requiere migración.

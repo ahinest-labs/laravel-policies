@@ -65,6 +65,7 @@ Append each path to `/api/policies`. The first row uses the prefix alone. Prepen
 ## Field reference
 
 - `{id}` is the positive numeric policy or version ID indicated by the path. Use the exact version ID presented to the subject. A stale acceptance or decline returns 409. A prior acceptance can still be withdrawn. A repeated identical decision returns the existing entry under the usual domain rules. Without a personal decision, the detail endpoint returns `null` for current versions and 404 for other versions.
+- In `me/versions/{id}`, the detail request and all three decision actions return the same 404 for an unknown ID, a draft, a future publication or a publication cancelled before its effective date when the subject has no personal history. Accepting or declining a publication superseded or withdrawn after its effective date still returns 409. Withdrawal requires a personal acceptance and remains idempotent.
 - For `{code}`, use `PolicyCode::segment()`. Keep ASCII letters, digits, underscores and hyphens as-is. Encode other codes as `~` followed by lowercase hexadecimal UTF-8 bytes. The JSON code is the original value. Locales such as `es`, `en-US` or `zh_Hant` are normalized without fallback.
 - `page` defaults to 1 (1–1,000,000), `per_page` to 20 (1–100). The history is newest first. Filter by `accepted`, `declined` or `withdrawn`. Version status accepts `draft`, `published`, `archived` or `withdrawn`. Policy query flags take 0 or 1. Soft-deleted policies are omitted from lists by default.
 - Policy creation requires a unique immutable `code` (100 characters) and `name` (255). Editable fields are `name`, nullable `description` (65,535 UTF-8 bytes) and JSON booleans `is_active`, `requires_acceptance`, `requires_reacceptance`. Deletion keeps the code reserved.
@@ -144,11 +145,13 @@ Errors on matched routes contain a stable `error.code` and localized `error.mess
 | 401 | `unauthenticated` | Missing persisted authenticated subject |
 | 403 | `forbidden` | Missing or denied ability |
 | 404 | `not_found` | Missing or unavailable public resource |
-| 409 | `conflict` | Currency, state or concurrency conflict |
+| 409 | `conflict` | Version no longer current, state or concurrency conflict |
 | 422 | `invalid_input` | Invalid input or reserved code |
 | 429 | `rate_limited` | Rate limit exceeded |
 | 500 | `request_failed` | Internal error |
 | 503 | `unavailable` | Storage, integrity or service unavailable |
+
+When converting exceptions to JSON, the API preserves supplied `WWW-Authenticate` on 401, `Allow` on 405, `Retry-After` on 429 and 503, and supported rate limit headers on 429. It keeps `application/json`, `nosniff` and `private, no-store`. The application controls authentication methods and limits.
 
 **On a confirmed write with warnings, do not repeat the operation.** HTTP 200 replaces the normal success response, including after deletion. Refresh the resource or list and reconcile listener effects (`event_failed`) or obsolete files (`cleanup_failed`). Both warnings may appear. A failed operation whose compensation also fails returns 503 without confirmation. Investigate uncertain results before retrying.
 

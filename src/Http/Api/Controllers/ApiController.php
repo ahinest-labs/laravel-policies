@@ -34,7 +34,7 @@ abstract class ApiController
         try {
             return $this->{$method}(...array_values($parameters));
         } catch (Throwable $failure) {
-            return ApiErrors::from($failure);
+            return ApiErrors::from($failure, operation: $method);
         }
     }
 

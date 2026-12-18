@@ -7,12 +7,15 @@ namespace Ahinest\LaravelPolicies\Tests\Integration;
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
 use Ahinest\LaravelPolicies\Events\PolicyCreated;
 use Ahinest\LaravelPolicies\Events\PolicyVersionDeleted;
+use Ahinest\LaravelPolicies\Http\Api\ApiErrors;
+use Ahinest\LaravelPolicies\Http\Api\Middleware\ApiResponse;
 use Ahinest\LaravelPolicies\Http\PolicyCode;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyAcceptance;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Tests\Fixtures\ApiUser;
 use Ahinest\LaravelPolicies\Tests\Fixtures\MinimalPdf;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Request;
@@ -26,6 +29,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Throwable;
 
 /**
  * Ejercita la API completa a través del núcleo HTTP sin middleware de autenticación adicional.
@@ -40,6 +45,11 @@ use RuntimeException;
  * - testPersonal() separa historiales, limita consultas y comprueba la idempotencia.
  * - testValidation() impide suplantaciones y datos de auditoría arbitrarios.
  * - testFailures() distingue fallos de lectura y escrituras confirmadas.
+ * - testSecurityPrivateVersions() y testSecurityPreviousPublication() separan ausencia y conflicto.
+ * - testSecurityHttpHeaders() y testSecurityThrottle() preservan desafíos y límites.
+ * - testSecurityDirectError() rechaza las cabeceras improcedentes o mal formadas.
+ * - testSecurityReports() comprueba la ausencia de duplicados.
+ * - testSecurityConfirmedWrite() y testSecurityCleanup() protegen la confirmación y sus diagnósticos.
  */
 final class ApiTest extends PersistenceTestCase
 {
@@ -354,6 +364,202 @@ final class ApiTest extends PersistenceTestCase
         $this->getJson(self::ME . '/history?action=unknown')->assertUnprocessable();
         $this->getJson(self::ME . '/pending')->assertUnprocessable();
         self::assertSame(0, PolicyAcceptance::count());
+    }
+
+    /**
+     * Las cuatro operaciones personales ocultan identidades que nunca llegaron a ser públicas.
+     */
+    public function testSecurityPrivateVersions(): void
+    {
+        $this->actingAs($this->user);
+        $policy = $this->createPolicy();
+        $draft = $this->api->createDraft($policy->id, 'Draft', '1', 'es', $this->file());
+        $future = $this->api->publish(
+            $this->api->createDraft($policy->id, 'Scheduled', '2', 'es', $this->file()),
+            Carbon::now('UTC')->addHour()
+        );
+        $base = self::ME . '/versions/';
+        $missing = $this->getJson($base . '99999')->assertNotFound()->getContent();
+        foreach ([99999, $draft->id, $future->id] as $id) {
+            $this->getJson($base . $id)->assertNotFound()->assertContent($missing);
+            foreach (['accept', 'decline', 'withdraw'] as $action) {
+                $this->post($base . "$id/$action")->assertNotFound()->assertContent($missing);
+            }
+        }
+
+        $this->api->withdrawVersion($future);
+        Carbon::setTestNow(Carbon::now('UTC')->addHours(2));
+        $this->post($base . $future->id . '/accept')->assertNotFound()->assertContent($missing);
+        self::assertSame(0, PolicyAcceptance::count());
+    }
+
+    /**
+     * Una publicación sustituida conserva el conflicto incluso sin decisión del solicitante.
+     */
+    public function testSecurityPreviousPublication(): void
+    {
+        $policy = $this->createPolicy();
+        $first = $this->publish($policy);
+        $other = ApiUser::create(['id' => 'other']);
+        $this->api->accept($other, $first);
+        $this->publish($policy, '2');
+        $url = self::ME . "/versions/{$first->id}";
+        $this->actingAs($this->user)->getJson($url)->assertNotFound();
+        foreach (['accept', 'decline', 'withdraw'] as $action) {
+            $this->post("$url/$action")->assertStatus(409)->assertJsonPath('error.code', 'conflict');
+        }
+        $this->actingAs($other)->getJson($url)->assertJsonPath('data.action', 'accepted');
+        $id = $this->post("$url/withdraw")->assertOk()->json('data.id');
+        $this->post("$url/withdraw")->assertOk()->assertJsonPath('data.id', $id);
+        self::assertSame(2, PolicyAcceptance::count());
+    }
+
+    /**
+     * Mantiene los desafíos y límites de middleware sin copiar cabeceras internas o de contenido.
+     */
+    public function testSecurityHttpHeaders(): void
+    {
+        $headers = [
+            'WWW-Authenticate' => 'Bearer realm="policies"',
+            'Content-Type' => 'text/html',
+            'Cache-Control' => 'public, max-age=3600',
+            'X-Internal' => 'private-secret',
+            'Set-Cookie' => 'internal=secret',
+        ];
+        Route::middleware(ApiResponse::class)->get('/challenge', static fn () => throw new HttpException(401, 'private-secret', null, $headers));
+        $response = $this->get('/challenge')->assertUnauthorized()->assertJsonPath('error.code', 'unauthenticated')
+            ->assertHeader('WWW-Authenticate', $headers['WWW-Authenticate'])->assertHeader('Content-Type', 'application/json')
+            ->assertHeaderMissing('X-Internal')->assertHeaderMissing('Set-Cookie')->assertDontSee('private-secret');
+        self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
+        self::assertFalse($response->headers->hasCacheControlDirective('public'));
+    }
+
+    /**
+     * Conserva los límites añadidos por el emisor y por el manejador HTTP.
+     */
+    public function testSecurityThrottle(): void
+    {
+        Route::middleware(ApiResponse::class)->get('/limited', static function () {
+            $error = new HttpException(429, 'private-secret', null, ['Retry-After' => '30', 'X-RateLimit-Limit' => '60']);
+
+            return response()->json([], 429, ['X-RateLimit-Remaining' => '0', 'X-RateLimit-Reset' => '1234567890'])
+                ->withException($error);
+        });
+        $this->get('/limited')->assertStatus(429)->assertJsonPath('error.code', 'rate_limited')
+            ->assertHeader('Retry-After', '30')->assertHeader('X-RateLimit-Limit', '60')
+            ->assertHeader('X-RateLimit-Remaining', '0')->assertHeader('X-RateLimit-Reset', '1234567890')
+            ->assertDontSee('private-secret');
+    }
+
+    /**
+     * Una excepción directa no puede imponer cookies, contenido, caché ni valores con saltos de línea.
+     */
+    public function testSecurityDirectError(): void
+    {
+        $error = new HttpException(429, 'private-secret', null, [
+            'retry-after' => 60,
+            'RateLimit-Remaining' => '0',
+            'X-RateLimit-Limit' => "60\r\nunexpected",
+            'Cache-Control' => 'public',
+            'Content-Type' => 'text/html',
+            'Set-Cookie' => 'private=secret',
+            'WWW-Authenticate' => 'unrelated',
+        ]);
+        $response = ApiErrors::from($error);
+        self::assertSame('60', $response->headers->get('Retry-After'));
+        self::assertSame('0', $response->headers->get('RateLimit-Remaining'));
+        self::assertSame('application/json', $response->headers->get('Content-Type'));
+        self::assertFalse($response->headers->hasCacheControlDirective('public'));
+        foreach (['WWW-Authenticate', 'X-RateLimit-Limit', 'Set-Cookie'] as $name) {
+            self::assertFalse($response->headers->has($name));
+        }
+    }
+
+    /**
+     * Cuenta los diagnósticos del manejador de Laravel y descarta errores de cliente.
+     */
+    public function testSecurityReports(): void
+    {
+        $reports = [];
+        app(ExceptionHandler::class)->reportable(static function (Throwable $failure) use (&$reports): bool {
+            $reports[] = $failure;
+
+            return false;
+        });
+        $this->actingAs($this->user);
+        $this->getJson(self::ME . '/history?page=0')->assertUnprocessable();
+        $this->post(self::ME . '/versions/9999/accept')->assertNotFound();
+        $version = $this->publish($this->createPolicy());
+        $this->post(self::ME . "/versions/{$version->id}/withdraw")->assertStatus(409);
+        self::assertSame([], $reports);
+
+        Route::middleware(ApiResponse::class)->get('/reported', static fn () => throw new RuntimeException('already reported'));
+        $this->getJson('/reported')->assertStatus(503)->assertDontSee('already reported');
+        self::assertCount(1, $reports);
+
+        $url = self::ROOT . "/versions/{$version->id}/download";
+        Storage::disk($this->disk)->delete($version->file_path);
+        $this->get($url)->assertStatus(503)->assertDontSee($version->file_path)->assertDontSee('exception');
+        self::assertCount(2, $reports);
+        self::assertNull($reports[1]->getPrevious());
+        self::assertStringNotContainsString($version->file_path, $reports[1]->getMessage());
+
+        $response = ApiErrors::from(new \Error('private-secret'));
+        self::assertSame(500, $response->getStatusCode());
+        self::assertStringNotContainsString('private-secret', $response->getContent());
+        self::assertCount(3, $reports);
+        self::assertNull($reports[2]->getPrevious());
+        self::assertStringNotContainsString('private-secret', $reports[2]->getMessage());
+    }
+
+    /**
+     * La caída del diagnóstico no invalida una escritura confirmada ni provoca reintentos.
+     */
+    public function testSecurityConfirmedWrite(): void
+    {
+        $this->authorizeAdmin();
+        $reports = [];
+        app(ExceptionHandler::class)->reportable(static function (Throwable $failure) use (&$reports): void {
+            $reports[] = $failure;
+
+            throw new RuntimeException('reporter unavailable');
+        });
+        Event::listen(PolicyCreated::class, static fn () => throw new RuntimeException('private-secret'));
+        $this->postJson(self::ADMIN . '/policies', ['name' => 'Private', 'code' => 'private-code'])
+            ->assertOk()->assertJsonPath('committed', true)->assertJsonPath('retryable', false)
+            ->assertJsonPath('warnings.0.code', 'event_failed')->assertDontSee('private-secret')->assertDontSee('reporter unavailable');
+        self::assertSame(1, Policy::count());
+        self::assertCount(1, $reports);
+        self::assertStringContainsString('event_failed', $reports[0]->getMessage());
+        self::assertStringNotContainsString('private', $reports[0]->getMessage());
+        self::assertNull($reports[0]->getPrevious());
+    }
+
+    /**
+     * Una limpieza fallida junto a la notificación produce un diagnóstico con ambas causas.
+     */
+    public function testSecurityCleanup(): void
+    {
+        $this->authorizeAdmin();
+        $reports = [];
+        app(ExceptionHandler::class)->reportable(static function (Throwable $failure) use (&$reports): bool {
+            $reports[] = $failure->getMessage();
+
+            return false;
+        });
+        $draft = $this->api->createDraft($this->createPolicy()->id, 'Private', '1', 'es', $this->file());
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('getConfig')->andReturn(['driver' => 's3']);
+        $disk->shouldReceive('delete')->once()->andReturnFalse();
+        Storage::set($this->disk, $disk);
+        Event::listen(PolicyVersionDeleted::class, static fn () => throw new RuntimeException('private-secret'));
+        $this->delete(self::ADMIN . "/versions/{$draft->id}")->assertOk()
+            ->assertJsonPath('committed', true)->assertJsonPath('retryable', false)->assertJsonCount(2, 'warnings');
+        self::assertCount(1, $reports);
+        self::assertStringContainsString('event_failed', $reports[0]);
+        self::assertStringContainsString('cleanup_failed', $reports[0]);
+        self::assertStringNotContainsString($draft->file_path, $reports[0]);
+        self::assertStringNotContainsString('private-secret', $reports[0]);
     }
 
     /**

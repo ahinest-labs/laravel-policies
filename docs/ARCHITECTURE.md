@@ -222,6 +222,14 @@ El proveedor carga `routes/api.php` mediante `loadRoutesFrom()` cuando `api.enab
 
 `ApiErrors` traduce fallos sin serializar las excepciones. Si tras la confirmación falla un evento o la limpieza documental, devuelve 200 con `committed=true`, `retryable=false` y advertencias diferenciadas. Una compensación fallida sin escritura confirmada mantiene la respuesta de error.
 
+### Aislamiento y diagnóstico HTTP
+
+Las decisiones por ID distinguen la visibilidad de la validez de la acción. Sin historial propio, los borradores, las publicaciones futuras y las canceladas antes de entrar en vigor devuelven el mismo 404 que un ID ausente. Si se alcanzó la fecha de vigencia sin cancelación previa, la acción comprueba el estado bajo bloqueo y conserva el 409 ante sustitución o retirada. El esquema no reconstruye los intervalos históricos de activación de la política ni demuestra que el sujeto vio el documento. La retirada de una aceptación depende del historial propio.
+
+La conversión de excepciones conserva solo cabeceras permitidas por estado, descarta caracteres de control y mantiene la política de contenido y caché del paquete. Las excepciones ya procesadas por la canalización de Laravel no se reportan de nuevo. Para errores internos capturados, fallos al transmitir PDF y advertencias posteriores al commit, `HttpDiagnostics` envía a `report()` un resumen sin la excepción original, el modelo ni los datos de entrada. Una limpieza y un evento fallidos tras la misma escritura producen un solo diagnóstico con ambos códigos. Si el manejador falla, se conserva la respuesta prevista. El consumidor controla el contexto adicional del manejador, el acceso a registros y su conservación.
+
+Los controles de instancia de Eloquent descritos para códigos, versiones e historial no constituyen restricciones generales de base de datos. Limitar los escritores autorizados y evitar escrituras masivas o SQL directo que omitan las acciones y sus bloqueos.
+
 ## Responsabilidades del consumidor
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Ahinest\LaravelPolicies\Http\Controllers;
 
+use Ahinest\LaravelPolicies\Http\HttpDiagnostics;
 use Ahinest\LaravelPolicies\Http\PdfDelivery;
 use Ahinest\LaravelPolicies\Http\PublicVersions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
 
 /**
@@ -51,7 +53,11 @@ final class PdfController
     {
         try {
             return $this->delivery->stream($request, fn () => $this->versions->current($request, $code, $locale), $inline);
-        } catch (Throwable) {
+        } catch (Throwable $failure) {
+            if (!$failure instanceof NotFoundHttpException) {
+                HttpDiagnostics::report('pdf_prepare_failed');
+            }
+
             return new Response('', 404, ['Cache-Control' => PublicVersions::CACHE_CONTROL]);
         }
     }
