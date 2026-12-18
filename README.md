@@ -10,13 +10,13 @@
 [![English](https://img.shields.io/badge/lang-en-red.svg)](README.md)
 [![Español](https://img.shields.io/badge/lang-es-yellow.svg)](README.es.md)
 
-Laravel Policies is a package for legal policies in Laravel applications. The current development version provides provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
+Laravel Policies provides Eloquent models and migrations for legal policies, document versions and a history of decisions by subject. It includes provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
 
-PDF storage, versioning, publication, acceptance records and HTTP endpoints are planned for later phases. The application remains responsible for consent screens, cookies and access control.
+This phase covers persistence only. PDF handling, publication and effective date rules, acceptance workflows, immutability of published versions and history, and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
 
 ## Requirements and compatibility
 
-PHP `^8.1` and `illuminate/support` 10–13. The effective PHP minimum depends on the Laravel version. No database is required in this phase.
+PHP `^8.1` with `illuminate/support` and `illuminate/database` 10–13. Laravel provides both components. Use SQLite with foreign keys enabled or MariaDB with InnoDB. The table shows local infrastructure tests and the configured CI matrix. Persistence checks are listed under [Testing](#testing).
 
 | Laravel | Minimum PHP | PHP tested locally | PHP configured in CI |
 | --- | --- | --- | --- |
@@ -48,6 +48,12 @@ composer require ahinest/laravel-policies:dev-main
 
 Laravel discovers `Ahinest\LaravelPolicies\Providers\PoliciesServiceProvider` automatically. If discovery is disabled, register this class in `bootstrap/providers.php` (Laravel 11–13) or the `providers` array in `config/app.php` (Laravel 10).
 
+The provider registers migrations automatically. Review pending migrations and run the following command on the intended database. Rolling back the package migrations deletes the three tables and their data.
+
+```bash
+php artisan migrate
+```
+
 ## Configuration
 
 To customize the translation namespace, publish the configuration file.
@@ -68,6 +74,23 @@ __('policies::messages.title', [], 'en'); // 'Legal policies'
 __('policies::messages.title', [], 'es'); // 'Políticas legales'
 ```
 
+### Persistence
+
+Use UTC for the application, the MariaDB session (`+00:00`) and all timestamps supplied to the models. After migration, create a policy using a code of your choice.
+
+```php
+use Ahinest\LaravelPolicies\Models\Policy;
+
+$policy = Policy::create(['code' => 'site-terms', 'name' => 'Site terms']);
+$policy->versions()->count(); // 0
+```
+
+- `Policy` reserves its unique code even after soft deletion.
+- `PolicyVersion` is unique per policy, version and locale. Its status defaults to `PolicyVersionStatus::Draft`. It stores document metadata only.
+- `PolicyAcceptance` stores repeated actions using `PolicyAcceptanceAction`. Its `acceptable()` relation supports numeric IDs, UUIDs and ULIDs. The subject model defines its own key type. JSON metadata is returned as an array.
+
+Foreign keys prevent physical deletion of policies with versions and versions with decisions.
+
 ## Testing
 
 From the package root, use PHP 8.3 and Composer 2.11. Pint has its own dependencies.
@@ -80,6 +103,10 @@ composer test
 composer -d tools/pint install
 composer lint
 ```
+
+Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable local instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Each test runs and rolls back migrations.
+
+On PHP 8.3.37, persistence tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0).
 
 ## Changelog
 

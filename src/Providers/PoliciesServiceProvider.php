@@ -7,10 +7,10 @@ namespace Ahinest\LaravelPolicies\Providers;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Integra la configuración y las traducciones del paquete en Laravel.
+ * Integra la configuración, las traducciones y las migraciones en Laravel.
  *
  * - register() conserva los ajustes de la aplicación.
- * - boot() carga los idiomas y permite publicar la configuración.
+ * - boot() registra idiomas, migraciones y la publicación de la configuración.
  */
 final class PoliciesServiceProvider extends ServiceProvider
 {
@@ -29,6 +29,8 @@ final class PoliciesServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->loadMigrationsFrom(__DIR__ . '/../../database/migrations');
+
         $this->loadTranslationsFrom(
             __DIR__ . '/../../lang',
             $this->app['config']->get('policies.translation_namespace')
