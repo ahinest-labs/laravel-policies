@@ -20,4 +20,22 @@ return [
         'middleware' => ['web'],
         'inline_pdf' => env('POLICIES_WEB_INLINE_PDF', true),
     ],
+
+    // Los grupos privados requieren activación explícita y el guard de la aplicación.
+    'api' => [
+        'enabled' => env('POLICIES_API_ENABLED', false),
+        'prefix' => env('POLICIES_API_PREFIX', 'api/policies'),
+        'public' => [
+            'enabled' => env('POLICIES_API_PUBLIC_ENABLED', true),
+            'middleware' => ['api'],
+        ],
+        'acceptances' => [
+            'enabled' => env('POLICIES_API_ACCEPTANCES_ENABLED', false),
+            'middleware' => ['api'],
+        ],
+        'admin' => [
+            'enabled' => env('POLICIES_API_ADMIN_ENABLED', false),
+            'middleware' => ['api'],
+        ],
+    ],
 ];

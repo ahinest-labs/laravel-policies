@@ -4,7 +4,7 @@
 
 Composer carga `Ahinest\LaravelPolicies\` desde `src/`. Laravel descubre `Providers\PoliciesServiceProvider` mediante `extra.laravel.providers`. El proveedor usa `illuminate/support`. Eloquent y las migraciones requieren `illuminate/database`. Laravel proporciona ambos componentes.
 
-1. `register()` combina `config/policies.php` con las opciones de la aplicación si la configuración no está en caché. Los valores del consumidor tienen prioridad y el grupo `web` admite sustituciones parciales. La lista de middleware se reemplaza completa.
+1. `register()` combina `config/policies.php` con las opciones de la aplicación si la configuración no está en caché. Los valores del consumidor tienen prioridad y `web`, `api` y sus grupos admiten sustituciones parciales. La lista de middleware se reemplaza completa.
 2. `boot()` asocia `lang/` al espacio de traducciones indicado por `policies.translation_namespace`. El valor por defecto es `policies`. Laravel selecciona el idioma y gestiona el idioma de reserva.
 3. En consola, las etiquetas `policies-config` y `policies-views` permiten copiar la configuración y las vistas respectivamente. La instalación y el arranque no publican archivos por sí solos.
 
@@ -143,7 +143,7 @@ El método interno `VersionQueries::currentForLocale()` aplica la misma selecci�
 
 ### Contexto y conservación
 
-`DecisionContext` admite IP válida IPv4 o IPv6, User Agent UTF-8 de hasta 1024 bytes y un arreglo de metadatos de hasta 8192 bytes de JSON. No se consulta una petición HTTP. `policies.record_ip` y `policies.record_user_agent` solo se activan con el booleano verdadero. Los metadatos se guardan independientemente de esas opciones. La aplicación debe seleccionar campos permitidos, minimizar datos personales y restringir la lectura del historial.
+`DecisionContext` admite IP válida IPv4 o IPv6, User Agent UTF-8 de hasta 1024 bytes y un arreglo de metadatos de hasta 8192 bytes de JSON. Las acciones reciben el contexto sin consultar HTTP. La API lo construye a partir de las opciones de privacidad. `policies.record_ip` y `policies.record_user_agent` solo se activan con el booleano verdadero. Los metadatos se guardan independientemente de esas opciones. La aplicación debe seleccionar campos permitidos, minimizar datos personales y restringir la lectura del historial.
 
 `PolicyAcceptance::setKeysForSaveQuery()` impide actualizar o eliminar instancias persistidas, incluidas las operaciones silenciosas que pasan por ese método. Las inserciones directas omiten las reglas de la acción. SQL directo, operaciones masivas y otras vías que omitan el modelo pueden alterar el historial. Se conservan las claves foráneas restrictivas sin disparadores ni cambios de esquema. El registro de una decisión o su retirada no determina automáticamente sus efectos legales.
 
@@ -204,14 +204,24 @@ El listado filtra la colección vigente y carga las políticas activas en bloque
 
 ### Integridad y carrera con la retirada
 
-1. `PdfController` resuelve la versión pública y abre el origen una vez con `readDocument($version->id)`. `PdfStorage::verifiedCopy()` copia hasta el tamaño esperado a un archivo temporal y comprueba el final del origen con una lectura adicional. Cierra el origen incluso ante errores. Verifica los bytes y el SHA-256 de la copia con la misma función que usa la publicación.
+1. `PdfController` resuelve la versión pública y delega en `PdfDelivery`, que abre el origen una vez con `readDocument($version->id)`. `PdfStorage::verifiedCopy()` copia hasta el tamaño esperado a un archivo temporal y comprueba el final del origen con una lectura adicional. Cierra el origen incluso ante errores. Verifica los bytes y el SHA-256 de la copia con la misma función que usa la publicación.
 2. Se vuelve a consultar la vigencia tras preparar la copia. La ausencia, alteración, indisponibilidad o sustitución del documento impide responder con su contenido. Se devuelve un 404 sin detalles del almacenamiento. Para HEAD se cierra la copia sin transmitir el cuerpo.
 3. El callback de la respuesta vuelve a consultar la vigencia antes del primer byte y transmite la misma copia verificada. La cierra al terminar o ante un fallo. No se mantiene una transacción abierta durante la transferencia. Si ya salieron las cabeceras, una retirada detectada impide emitir el cuerpo pero no puede cambiar el estado HTTP. Una retirada posterior al inicio no recupera los bytes enviados.
 
 Las respuestas indican `private, no-store`. El PDF usa un nombre ASCII derivado del idioma validado, `application/pdf`, `nosniff`, una política restrictiva de contenido y restricciones al mismo origen para la integración. El visor nativo y estos controles no descartan contenido activo. La aplicación decide si los documentos pueden ser públicos, aplica el middleware y protege el directorio temporal. Para documentos no confiables se recomienda deshabilitar la vista integrada o utilizar un origen aislado. Cada solicitud necesita espacio temporal y una lectura completa del almacenamiento, también para adaptadores remotos.
 
-## Alcance aprobado para fases posteriores
+## API REST opcional
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la API REST.
+El proveedor carga `routes/api.php` mediante `loadRoutesFrom()` cuando `api.enabled` está activo. Cada grupo admite activación y middleware propios. Las rutas estáticas preceden al detalle por código e idioma. Los nombres `policies.api.*` y el prefijo son independientes de la web. La [referencia HTTP](../API.es.md) detalla parámetros, respuestas y capacidades.
+
+`RequireSubject` exige una identidad autenticada y persistida en la conexión de escritura antes de validar las solicitudes privadas. Las rutas administrativas comprueban además la existencia y autorización del Gate asignado a cada operación. La aplicación resuelve el guard. Los Form Requests restringen los campos y los API Resources seleccionan la salida. Los controladores delegan las escrituras en `PoliciesContract`.
+
+`AcceptanceQueries::historyQuery()` reutiliza los predicados de identidad exacta y los filtros del historial para paginar en SQL. La consulta personal de una versión histórica requiere una decisión propia. La decisión se registra sobre el ID presentado, con la comprobación de vigencia de la acción y sin cambios en las reglas de retirada.
+
+`PublicVersions::byId()` exige coincidencia con la publicación vigente. `PdfDelivery` comparte la copia verificada y vuelve a comprobar identidad, ubicación y huella antes de enviar el documento. La descarga administrativa admite documentos no vigentes con `policies.versions.view`. En la API un fallo al preparar el PDF devuelve 503 y la web conserva su respuesta 404.
+
+`ApiErrors` traduce fallos sin serializar las excepciones. Si tras la confirmación falla un evento o la limpieza documental, devuelve 200 con `committed=true`, `retryable=false` y advertencias diferenciadas. Una compensación fallida sin escritura confirmada mantiene la respuesta de error.
+
+## Responsabilidades del consumidor
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

@@ -6,6 +6,9 @@
 
 ### Añadido
 
+- [API REST opcional](API.es.md) con 26 rutas para catálogo y PDF vigentes, decisiones propias e historial paginado y administración por Gates. La API y los dos grupos privados requieren activación explícita.
+- Respuestas JSON en español e inglés y advertencias que confirman la escritura cuando falla la entrega de eventos o la limpieza documental. No repitas una operación confirmada.
+
 - Rutas públicas de solo lectura para políticas vigentes y entrega de PDF verificados por stream. **Las rutas y el visor están habilitados por defecto.** Revisa el acceso antes de desplegar o define `POLICIES_WEB_ENABLED=false`. Reconstruye las cachés de configuración y rutas después de los cambios.
 - Páginas Blade en español e inglés, filtro de idioma, segmentos reversibles para los códigos de política y vistas personalizables mediante `policies-views`.
 - La entrega verifica una copia temporal privada y vuelve a comprobar la vigencia. Reserva espacio temporal para solicitudes simultáneas. Define `POLICIES_WEB_INLINE_PDF=false` para conservar la descarga sin el visor integrado.

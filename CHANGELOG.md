@@ -6,6 +6,9 @@
 
 ### Added
 
+- [Optional REST API](API.md) with 26 routes for current publications and PDFs, personal decisions and paginated history, and Gate-protected administration. The API and both private groups require explicit activation.
+- English and Spanish JSON responses and confirmed-write warnings for event delivery or document cleanup failures. Do not retry a confirmed operation.
+
 - Public read-only routes for current policies and verified PDF streams. **Routes and inline viewing are enabled by default.** Review access before deploying or set `POLICIES_WEB_ENABLED=false`. Rebuild configuration and route caches after changes.
 - English and Spanish Blade pages, language filtering, reversible URL segments for policy codes and customizable views through `policies-views`.
 - PDF delivery checks a private temporary copy and rechecks the effective version. Allow temporary disk space for concurrent requests. Set `POLICIES_WEB_INLINE_PDF=false` to keep downloads without the embedded viewer.

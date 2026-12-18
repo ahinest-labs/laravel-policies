@@ -31,6 +31,10 @@ final class PoliciesServiceProvider extends ServiceProvider
             $settings = array_replace($defaults, $config->get('policies', []));
             // Una lista de middleware del consumidor sustituye a la predeterminada, incluso si está vacía.
             $settings['web'] = array_replace($defaults['web'], $settings['web']);
+            $settings['api'] = array_replace($defaults['api'], $settings['api']);
+            foreach (['public', 'acceptances', 'admin'] as $group) {
+                $settings['api'][$group] = array_replace($defaults['api'][$group], $settings['api'][$group]);
+            }
             $config->set('policies', $settings);
         }
     }
@@ -50,6 +54,10 @@ final class PoliciesServiceProvider extends ServiceProvider
 
         if ($this->app['config']->get('policies.web.enabled') === true) {
             $this->loadRoutesFrom(__DIR__ . '/../../routes/web.php');
+        }
+
+        if ($this->app['config']->get('policies.api.enabled') === true) {
+            $this->loadRoutesFrom(__DIR__ . '/../../routes/api.php');
         }
 
         if ($this->app->runningInConsole()) {

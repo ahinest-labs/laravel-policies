@@ -7,6 +7,7 @@ namespace Ahinest\LaravelPolicies\Http;
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\DocumentPath;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 
@@ -15,7 +16,9 @@ use InvalidArgumentException;
  *
  * - __construct() recibe el contrato y el normalizador de idiomas.
  * - listing() filtra las versiones vigentes y carga sus políticas en bloque.
+ * - collection() comparte la selección de versiones entre Blade y la API.
  * - current() exige coincidencia exacta del código y del idioma normalizado.
+ * - byId() exige que la versión solicitada continúe vigente.
  * - present() selecciona los únicos datos públicos de la versión.
  * - locale() traduce entradas inválidas a una ausencia sin idioma de reserva.
  */
@@ -37,6 +40,16 @@ final class PublicVersions
      */
     public function listing(Request $request): ?array
     {
+        return $this->collection($request)?->map($this->present(...))->all();
+    }
+
+    /**
+     * La presentación se delega a la vista o al recurso JSON correspondiente.
+     *
+     * @return Collection<int, PolicyVersion>|null
+     */
+    public function collection(Request $request): ?Collection
+    {
         $filter = null;
         if ($request->query->has('locale')) {
             $filter = $this->locale($request->query('locale'));
@@ -51,14 +64,9 @@ final class PublicVersions
         }
 
         $versions->load(['policy' => fn ($query) => $query->useWritePdo()->where('is_active', true)]);
-        $items = [];
-        foreach ($versions as $version) {
-            if ($version->policy !== null && $this->locale($version->locale) === $version->locale) {
-                $items[] = $this->present($version);
-            }
-        }
 
-        return $items;
+        return $versions->filter(fn (PolicyVersion $version) => $version->policy !== null
+            && $this->locale($version->locale) === $version->locale)->values();
     }
 
     /**
@@ -84,6 +92,22 @@ final class PublicVersions
         $version->load(['policy' => fn ($query) => $query->useWritePdo()->where('is_active', true)]);
 
         return $version->policy?->code === $decoded ? $version : null;
+    }
+
+    /**
+     * La búsqueda por identidad no debe entregar el documento sucesor.
+     */
+    public function byId(Request $request, int $id): ?PolicyVersion
+    {
+        $candidate = PolicyVersion::onWriteConnection()->find($id);
+        $policy = $candidate?->policy()->useWritePdo()->first();
+        if ($policy === null) {
+            return null;
+        }
+
+        $current = $this->current($request, PolicyCode::segment($policy->code), $candidate->locale);
+
+        return $current?->id === $id ? $current : null;
     }
 
     /**

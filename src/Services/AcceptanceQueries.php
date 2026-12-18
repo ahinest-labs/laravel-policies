@@ -21,6 +21,8 @@ use InvalidArgumentException;
  * - hasAccepted() y hasAcceptedCurrent() comprueban aceptaciones explícitas.
  * - satisfiesRequirement() y pending() evalúan los indicadores actuales.
  * - history() filtra el historial acumulado.
+ * - historyQuery() comparte los filtros con la paginación en base de datos.
+ * - persisted() comprueba la identidad en la conexión de escritura.
  * - decisions() valida la identidad y ordena las decisiones del sujeto.
  * - pendingQuery() aplica la prioridad de la versión vigente en una consulta.
  */
@@ -90,32 +92,46 @@ final class AcceptanceQueries
         ?PolicyVersion $version = null,
         ?PolicyAcceptanceAction $action = null
     ): Collection {
+        return $this->historyQuery(
+            $subject,
+            $policy === null ? null : (int) $policy->getRawOriginal('id'),
+            $version === null ? null : (int) $version->getRawOriginal('id'),
+            $action
+        )->get();
+    }
+
+    /**
+     * Filtra antes de materializar el historial y no requiere consultar objetos de otros sujetos.
+     *
+     * @internal
+     * @return Builder<PolicyAcceptance>
+     */
+    public function historyQuery(Model $subject, ?int $policyId, ?int $versionId, ?PolicyAcceptanceAction $action): Builder
+    {
         $query = $this->decisions($subject);
-        if ($policy !== null) {
-            $query->whereHas('policyVersion', fn (Builder $versions) => $versions->where('policy_id', $policy->getRawOriginal('id')));
+        if ($policyId !== null) {
+            $query->whereHas('policyVersion', fn (Builder $versions) => $versions->where('policy_id', $policyId));
         }
-        if ($version !== null) {
-            $query->where('policy_version_id', $version->getRawOriginal('id'));
+        if ($versionId !== null) {
+            $query->where('policy_version_id', $versionId);
         }
         if ($action !== null) {
             $query->where('action', $action->value);
         }
 
-        return $query->get();
+        return $query;
     }
 
     /**
      * Respeta los alcances del sujeto y estabiliza su fila en la transacción de registro.
      *
-     * @return Builder<PolicyAcceptance>
-     * @throws InvalidArgumentException Si la identidad no está persistida o no cabe en el historial.
+     * @internal
      */
-    private function decisions(Model $subject): Builder
+    public function persisted(Model $subject): bool
     {
         $id = $subject->getKey();
-        if (!$subject->exists || $subject->isDirty($subject->getKeyName()) || (!is_int($id) && !is_string($id))
-            || (string) $id === '' || strlen((string) $id) > 64 || strlen($subject->getMorphClass()) > 255) {
-            throw new InvalidArgumentException('El sujeto debe tener una identidad persistida válida.');
+        if (!$subject->exists || $subject->isDirty($subject->getKeyName()) || (!is_int($id) && !is_string($id)) || (string) $id === '') {
+            return false;
         }
 
         $subjects = $subject->newQuery()->useWritePdo();
@@ -124,8 +140,20 @@ final class AcceptanceQueries
         }
 
         $stored = $subjects->find($id);
-        if ($stored === null || (string) $stored->getKey() !== (string) $id) {
-            throw new InvalidArgumentException('No se encontró el sujeto de la decisión.');
+
+        return $stored !== null && (string) $stored->getKey() === (string) $id;
+    }
+
+    /**
+     * Limita el historial al tipo e identificador exactos del sujeto.
+     *
+     * @return Builder<PolicyAcceptance>
+     */
+    private function decisions(Model $subject): Builder
+    {
+        $id = $subject->getKey();
+        if (!$this->persisted($subject) || strlen((string) $id) > 64 || strlen($subject->getMorphClass()) > 255) {
+            throw new InvalidArgumentException('El sujeto debe tener una identidad persistida válida.');
         }
 
         $type = (string) $subject->getMorphClass();

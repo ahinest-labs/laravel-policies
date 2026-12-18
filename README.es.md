@@ -87,7 +87,7 @@ Para un almacenamiento compatible con S3, instala el [adaptador S3 de Laravel](h
 | `web.middleware` | — | `['web']` |
 | `web.inline_pdf` | `POLICIES_WEB_INLINE_PDF` | `true` |
 
-La aplicación puede sustituir la lista completa de middleware, incluso por un arreglo vacío. El grupo `web` no exige autenticación por sí solo. Añade los controles de acceso necesarios o desactiva todas las rutas con `web.enabled`. Si utilizas cachés, ejecuta `php artisan config:cache` y después `php artisan route:cache` al cambiar la configuración. Comprueba que el prefijo y los nombres no colisionen con los de tu aplicación.
+La aplicación puede sustituir la lista completa de middleware, incluso por un arreglo vacío. El grupo `web` no exige autenticación por sí solo. Añade los controles de acceso necesarios o desactiva todas las rutas web con `web.enabled`. Si utilizas cachés, ejecuta `php artisan config:cache` y después `php artisan route:cache` al cambiar la configuración. Comprueba que el prefijo y los nombres no colisionen con los de tu aplicación.
 
 | Ruta predeterminada | Nombre estable |
 | --- | --- |
@@ -115,6 +115,12 @@ Con `web.inline_pdf=false` se oculta el visor y la ruta `policies.pdf` devuelve 
 El servidor abre el PDF privado una vez y comprueba tamaño y SHA-256 sobre una copia temporal que después transmite. Se necesita espacio temporal protegido por cada transferencia. Con discos remotos hay que leer el objeto completo antes del primer byte. No se generan enlaces al disco ni se implementan descargas parciales. Un documento ausente, alterado o ilegible devuelve 404 sin detalles de almacenamiento.
 
 Se revisa la vigencia tras preparar la copia y al comenzar el envío. Si ya salieron las cabeceras, solo se puede interrumpir el cuerpo. No se pueden retirar bytes ya enviados ni copias guardadas. Respeta `Cache-Control: private, no-store` en proxies y CDN. `readDocument()` es una operación interna y no sustituye estos controles.
+
+## API REST opcional
+
+La [guía de la API](API.es.md) detalla las 26 rutas, sus parámetros, Gates, ejemplos para SPA y advertencias tras la confirmación. La API está deshabilitada por defecto. Con `POLICIES_API_ENABLED=true` se habilita el catálogo de versiones vigentes en `/api/policies`. Usa `POLICIES_API_PUBLIC_ENABLED=false` para excluirlo. Las rutas web conservan su propio interruptor.
+
+Activa por separado `POLICIES_API_ACCEPTANCES_ENABLED` y `POLICIES_API_ADMIN_ENABLED`. Configura el middleware y el guard de tu aplicación. Ambos grupos requieren un sujeto autenticado persistido. La administración exige además un Gate explícito por operación. Reconstruye las cachés de configuración y rutas después de los cambios.
 
 ## Uso
 
@@ -297,7 +303,7 @@ Sin versión vigente, incluso si la política está inactiva o eliminada, `hasAc
 - Con `requires_reacceptance` verdadero se exige aceptación explícita de la versión vigente.
 - Con `requires_reacceptance` falso prevalece la decisión explícita más reciente sobre la vigente. Si falta, cuenta la última decisión de versiones anteriores de la misma política e idioma. Un rechazo o retirada posterior impide recuperar una aceptación más antigua. Se excluyen versiones futuras y no se crean aceptaciones implícitas en el historial.
 
-`DecisionContext` recibe opcionalmente `ipAddress` (IPv4 o IPv6 válida), `userAgent` (UTF-8 de hasta 1024 bytes) y `metadata` (arreglo de hasta 8192 bytes de JSON). `policies.record_ip` (`POLICIES_RECORD_IP`) y `policies.record_user_agent` (`POLICIES_RECORD_USER_AGENT`) valen `false` por defecto. Activa cada opción con `true` solo si necesitas conservar ese dato. No se lee la petición HTTP. Los metadatos se guardan independientemente de ambas opciones. Selecciona solo campos necesarios y restringe el acceso al historial.
+`DecisionContext` recibe opcionalmente `ipAddress` (IPv4 o IPv6 válida), `userAgent` (UTF-8 de hasta 1024 bytes) y `metadata` (arreglo de hasta 8192 bytes de JSON). `policies.record_ip` (`POLICIES_RECORD_IP`) y `policies.record_user_agent` (`POLICIES_RECORD_USER_AGENT`) valen `false` por defecto. Activa cada opción con `true` solo si necesitas conservar ese dato. La acción recibe el contexto explícitamente. La API REST lo construye desde la petición según estas opciones. Los metadatos se guardan independientemente de ambas opciones. Selecciona solo campos necesarios y restringe el acceso al historial.
 
 Las instancias persistidas de `PolicyAcceptance` impiden cambios y eliminaciones. Las inserciones directas omiten las reglas de registro. El SQL directo, las operaciones masivas y otras vías que omitan las protecciones del modelo pueden alterar el historial.
 
@@ -337,6 +343,8 @@ Con PHP 8.3.37, las pruebas de persistencia y documentos pasaron en SQLite 3.54.
 Las pruebas de publicación pasaron en SQLite con Laravel 10.50.5 y 13.48.0, y en MariaDB con Laravel 13.48.0. La suite habitual simula instancias desactualizadas. Con el entorno aislado de MariaDB indicado, ejecuta por separado `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` para verificar la contención entre dos sesiones independientes.
 
 Las pruebas de aceptación cubren SQLite con Laravel 10 y 13 y MariaDB con Laravel 13. Ejecuta `php vendor/bin/phpunit tests/MariaDB/AcceptanceLockTest.php` por separado en el entorno aislado de MariaDB para comprobar que una decisión concurrente espera por el bloqueo y que un reintento tras la confirmación devuelve la entrada original.
+
+Las pruebas de API pasaron en SQLite con Laravel 10 y 13 y en MariaDB con Laravel 13. Una aplicación Laravel 13 independiente verificó las cachés de configuración y rutas, las peticiones HTTP reales y la integridad del PDF en disco local.
 
 ## Historial de cambios
 
