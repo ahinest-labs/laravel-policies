@@ -12,7 +12,7 @@
 
 Laravel Policies provides Eloquent models and migrations for legal policies, document versions and a history of decisions by subject. It includes provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
 
-The package stores private PDFs, manages drafts and supports immediate and scheduled publication, archiving, withdrawal and historical queries. Acceptance workflows and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
+The package stores private PDFs, manages drafts and supports immediate and scheduled publication, archiving, withdrawal and historical queries. It records acceptance, refusal and withdrawal and lists outstanding requirements by language. HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
 
 ## Requirements and compatibility
 
@@ -162,6 +162,50 @@ The most recent effective date wins, regardless of version labels. A cancellatio
 
 Use the actions for all transitions. Eloquent instance checks block edits and deletion after publication. Query Builder, bulk writes, silent operations that skip events and direct SQL can bypass protections. Restrict direct database and disk access. On a conflict, reload the version before deciding whether to retry.
 
+### Decisions and acceptance requirements
+
+`AcceptanceQueries` and `RecordDecision` match both the morph type and the subject ID byte for byte. Differences in case or accents identify separate subjects even when the history table uses a case-insensitive or accent-insensitive collation. The application must be able to distinguish the keys in its own subject table. No migration or key conversion is required.
+
+The application must authorize each operation, identify the subject using a persisted Eloquent model (`$subject`) and retain the exact version shown to them (`$published` from the previous example). Use trusted data. Keep numeric IDs, UUIDs or ULIDs and Eloquent morph map aliases stable. Run the actions outside an existing transaction.
+
+```php
+use Ahinest\LaravelPolicies\Actions\RecordDecision;
+use Ahinest\LaravelPolicies\DTOs\DecisionContext;
+use Ahinest\LaravelPolicies\Services\AcceptanceQueries;
+
+$record = app(RecordDecision::class);
+$queries = app(AcceptanceQueries::class);
+$context = new DecisionContext(metadata: ['source' => 'portal']);
+$decision = $record->accept($subject, $published, $context);
+
+$accepted = $queries->hasAcceptedCurrent($subject, 'site-terms', 'en');
+$pending = $queries->pending($subject, 'en');
+```
+
+If the version is still current, `$accepted` is `true` and `$pending` excludes that version. Acceptance can be voluntary. Recording acceptance or withdrawal does not automatically determine its legal effects.
+
+`RecordDecision` returns a `PolicyAcceptance` entry. All three methods take `($subject, $version, $context = null)`. `accept()` and `decline()` check the effective version after locking the policy and version on the write connection. If it changed, they throw `LogicException`. Present the current document before requesting another decision. `withdraw()` withdraws an existing acceptance of the specified version, including a historical version.
+
+Repeating the last action for the same subject and version returns the original row with its original context. Acceptance and refusal retries still require a current version. A different action appends an entry using server time in UTC. InnoDB serializes changes per policy. After a lock error, check the state again before retrying.
+
+| `AcceptanceQueries` method | Result |
+| --- | --- |
+| `latest($subject, $version)` | Latest decision on that version or `null`. |
+| `hasAccepted($subject, $version)` | The last action on that version is `accepted`. |
+| `hasAcceptedCurrent($subject, $code, $locale)` | Explicit acceptance of the current version. |
+| `satisfiesRequirement($subject, $code, $locale)` | No outstanding requirement for that code and language. |
+| `pending($subject, $locale)` | Current mandatory versions awaiting acceptance with their policies eager loaded. |
+| `history($subject, $policy = null, $version = null, $action = null)` | History by descending `recorded_at` and `id`. Combines `Policy`, `PolicyVersion` and `PolicyAcceptanceAction` filters. |
+
+Without a current version, including when a policy is inactive or deleted, `hasAcceptedCurrent()` returns false and `satisfiesRequirement()` returns true. Policies with `requires_acceptance` set to false also produce no pending items. Mandatory policies use their current settings.
+
+- When `requires_reacceptance` is true, the current version needs explicit acceptance.
+- When `requires_reacceptance` is false, the latest explicit decision on the current version takes priority. If absent, the last decision on earlier versions of the same policy and language applies. A later refusal or withdrawal prevents an older acceptance from resurfacing. Future versions are excluded and no implicit entries are added to the history.
+
+`DecisionContext` optionally takes `ipAddress` (valid IPv4 or IPv6), `userAgent` (UTF-8 up to 1024 bytes) and `metadata` (array encoding to at most 8192 JSON bytes). `policies.record_ip` (`POLICIES_RECORD_IP`) and `policies.record_user_agent` (`POLICIES_RECORD_USER_AGENT`) default to `false`. Set each option to `true` only if you need to retain that value. No HTTP request is read. Metadata is stored independently of both settings. Select only necessary fields and restrict access to the history.
+
+Persisted `PolicyAcceptance` instances reject edits and deletion. Direct inserts bypass recording rules. Direct SQL, bulk operations and other paths that skip model protections can alter the history.
+
 ## Testing
 
 From the package root, use PHP 8.3 and Composer 2.11. Pint has its own dependencies.
@@ -180,6 +224,8 @@ Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable
 On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. No live S3 service was tested.
 
 Publication tests passed on SQLite with Laravel 10.50.5 and 13.48.0, and on MariaDB with Laravel 13.48.0. The regular suite simulates stale instances. With the isolated MariaDB environment above, run `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` separately to check contention across two independent sessions.
+
+Acceptance tests cover SQLite with Laravel 10 and 13 and MariaDB with Laravel 13. Run `php vendor/bin/phpunit tests/MariaDB/AcceptanceLockTest.php` separately in the isolated MariaDB environment to check that a competing decision waits for the lock and a retry after commit returns the original entry.
 
 ## Changelog
 

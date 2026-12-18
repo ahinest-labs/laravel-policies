@@ -6,6 +6,8 @@
 
 ### Added
 
+- `RecordDecision` records acceptance, refusal and withdrawal for a specific subject and version. Consecutive retries return the same entry. IP and User Agent storage are off by default.
+- `AcceptanceQueries` distinguishes explicit acceptance from fulfillment of a policy requirement and lists pending versions by language and filtered history.
 - Immediate and scheduled effective dates, explicit archiving and withdrawal, and current and historical version queries.
 - PDF integrity checks at publication, serialized changes per policy and protection against edits or deletion of published Eloquent instances.
 - A migration adds `policy_versions.ended_at` to distinguish early cancellations from later withdrawals. Run `php artisan migrate` before using these actions. Missing historical dates cannot be inferred.
@@ -19,4 +21,9 @@
 
 ### Changed
 
+- Persisted `PolicyAcceptance` instances reject edits and deletion. `recorded_at` is read and written in UTC. No schema change is needed for decisions.
 - Use `PublishVersion` and `EndPublication` for transitions. Ordinary instance writes are restricted to drafts. Business dates use UTC at second precision.
+
+### Fixed
+
+- Acceptance queries and retries now match the exact morph type and subject ID. Database collations that ignore case or accents could cause one subject to receive another subject’s decision. No migration is required.

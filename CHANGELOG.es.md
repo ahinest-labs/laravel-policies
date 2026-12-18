@@ -6,6 +6,8 @@
 
 ### Añadido
 
+- `RecordDecision` registra aceptación, rechazo y retirada para un sujeto y una versión concretos. Los reintentos consecutivos devuelven la misma entrada. El registro de IP y User Agent está desactivado por defecto.
+- `AcceptanceQueries` distingue la aceptación explícita del cumplimiento de un requisito y permite consultar versiones pendientes por idioma e historial filtrado.
 - Vigencia inmediata o programada, archivo y retirada explícitos y consultas de vigencia e historial.
 - Verificación de integridad del PDF al publicar, serialización de cambios por política y protección contra edición y borrado de instancias Eloquent publicadas.
 - Una migración añade `policy_versions.ended_at` para distinguir cancelaciones anticipadas de retiradas posteriores. Ejecuta `php artisan migrate` antes de usar las acciones. No se pueden deducir fechas históricas ausentes.
@@ -19,4 +21,9 @@
 
 ### Cambios
 
+- Las instancias persistidas de `PolicyAcceptance` rechazan cambios y eliminaciones. La lectura y la escritura de `recorded_at` usan UTC. Las decisiones no requieren cambios de esquema.
 - Usa `PublishVersion` y `EndPublication` para las transiciones. Las escrituras ordinarias de instancia se limitan a borradores. Las fechas de negocio usan UTC con precisión de segundos.
+
+### Corregido
+
+- Las consultas de aceptación y los reintentos ahora exigen coincidencia exacta del tipo polimórfico y el identificador. Las intercalaciones que ignoran mayúsculas o acentos podían devolver la decisión de otro sujeto. No se requiere migración.

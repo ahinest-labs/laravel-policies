@@ -40,7 +40,7 @@ Las tres tablas tienen una clave primaria `id` bigint autoincremental. En SQLite
 
 ## Fechas y motores
 
-Las acciones aceptan `DateTimeInterface` y normalizan los instantes a UTC con precisión de segundos. El cast `UtcDateTime` recupera las tres fechas de negocio como Carbon en UTC, aunque Laravel use otro huso. La sesión de MariaDB debe trabajar en `+00:00` para que sus columnas TIMESTAMP no efectúen otra conversión. El paquete no cambia la configuración global. Las marcas administrativas de Eloquent conservan el comportamiento de la aplicación. SQLite requiere claves foráneas activas. En MariaDB se usa InnoDB con `utf8mb4`. La comparación de códigos, versiones e idiomas depende de la intercalación de la base de datos.
+La publicación acepta una fecha de vigencia `DateTimeInterface`. La hora de las decisiones procede del servidor. El cast `UtcDateTime` recupera las tres fechas de publicación y `recorded_at` como Carbon en UTC con precisión de segundos, aunque Laravel use otro huso. La sesión de MariaDB debe trabajar en `+00:00` para que sus columnas TIMESTAMP no efectúen otra conversión. El paquete no cambia la configuración global. Las marcas administrativas de Eloquent conservan el comportamiento de la aplicación. SQLite requiere claves foráneas activas. En MariaDB se usa InnoDB con `utf8mb4`. La comparación de códigos, versiones e idiomas depende de la intercalación de la base de datos.
 
 ## Gestión documental
 
@@ -108,8 +108,47 @@ Las acciones se invocan fuera de una transacción externa. `VersionLock::run()` 
 
 Una instancia de `PolicyVersion` se crea como borrador. Las escrituras y eliminaciones ordinarias comprueban los atributos y la fila persistida e incluyen la condición de borrador en el SQL. Las transiciones autorizadas usan actualizaciones condicionadas dentro de las acciones. Query Builder, actualizaciones y eliminaciones masivas y SQL directo pueden eludir las protecciones de instancia. Las operaciones silenciosas omiten eventos, incluido el control de creación. Aunque las escrituras que pasan por `setKeysForSaveQuery()` conservan el filtro, no se garantiza la protección de todas las vías silenciosas. Restringir permisos de escritura y acceso directo al disco y a la base de datos.
 
+## Decisiones de aceptación
+
+La aplicación identifica y autoriza al sujeto y conserva la referencia a la versión que presentó. Entrega un modelo Eloquent persistido y una instancia de `PolicyVersion` obtenida de una fuente de confianza. Debe mantener estables el tipo polimórfico y la clave del sujeto. No hay clave foránea hacia tablas del consumidor. Si varios orígenes comparten un tipo, sus identificadores deben ser únicos entre ellos.
+
+### Registro y concurrencia
+
+`RecordDecision` recibe `($subject, $version, $context = null)` en sus tres métodos y devuelve una instancia de `PolicyAcceptance`.
+
+- `accept()` y `decline()` admiten decisiones voluntarias y obligatorias. Verifican con `VersionQueries::current()` que la versión solicitada siga vigente, incluso antes de devolver un reintento. Un cambio de vigencia produce `LogicException`. La aplicación debe presentar de nuevo el documento correspondiente.
+- `withdraw()` exige que la última acción de esa versión sea `accepted`, salvo un reintento de la propia retirada. Se admite después de la sustitución, archivo, retirada de la publicación, desactivación o borrado lógico de la política. Si el requisito se satisface por una versión anterior, se retira la aceptación de aquella versión.
+- Las tres acciones leen la última decisión por sujeto y versión. Repetirla devuelve su fila original, con la misma fecha y contexto. Tras una acción diferente se añade una entrada nueva. La idempotencia consecutiva no identifica reintentos antiguos separados por otros cambios.
+
+`VersionLock` abre una transacción propia y bloquea la política y la versión en ese orden en la conexión de escritura. La acción comprueba la identidad persistida del sujeto con sus alcances y su alias de Eloquent. Una identidad ausente, modificada o inválida produce `InvalidArgumentException`. En la misma conexión, InnoDB conserva un bloqueo compartido sobre el sujeto. Otra conexión solo permite comprobar su existencia, sin atomicidad entre bases. La aplicación debe coordinar en ese caso el ciclo de vida del sujeto.
+
+El bloqueo de la política serializa los registros incluso cuando todavía no hay historial. Tras las lecturas, la acción toma un único instante del servidor para la vigencia y `recorded_at`. El cast `UtcDateTime` lo conserva en UTC con precisión de segundos. Si Eloquent cancela la inserción se lanza `RuntimeException` y se revierte la operación. Ante un error de bloqueo, volver a consultar antes de reintentar. No se crea un índice único porque impediría aceptar otra vez después de una decisión diferente.
+
+### Estado y requisitos
+
+`AcceptanceQueries` consulta la conexión de escritura. Ordena por `recorded_at DESC, id DESC`. La identidad exige que coincidan byte por byte tanto `acceptable_type` como `acceptable_id`. La consulta conserva las igualdades ordinarias para que el motor pueda usar el índice `policy_acceptances_subject` y compara además con `HEX()` cada columna y su parámetro textual. Así distingue mayúsculas, acentos y otras diferencias que la intercalación puede ignorar. El mismo filtro se aplica al historial, los requisitos y los reintentos de registro.
+
+El ajuste funciona sobre las filas existentes en SQLite y MariaDB sin migración ni normalización de claves. La tabla de sujetos de la aplicación debe permitir almacenar y recuperar sus propias claves distintas. Las consultas directas que omitan el servicio conservan las reglas de comparación de la base de datos.
+
+| Método | Resultado |
+| --- | --- |
+| `latest($subject, $version)` | Última decisión de esa versión o `null`. |
+| `hasAccepted($subject, $version)` | Verdadero si la última acción es `accepted`, incluso para una versión histórica. |
+| `hasAcceptedCurrent($subject, $code, $locale)` | Aceptación explícita de la versión vigente. Sin vigencia devuelve falso. |
+| `satisfiesRequirement($subject, $code, $locale)` | Verdadero si no hay obligación pendiente. Incluye la ausencia de versión vigente o de política disponible. |
+| `pending($subject, $locale)` | Colección de versiones vigentes obligatorias pendientes con su relación `policy`. |
+| `history($subject, $policy = null, $version = null, $action = null)` | Historial completo o intersección de filtros por `Policy`, `PolicyVersion` y `PolicyAcceptanceAction`, incluso tras el borrado lógico de la política. |
+
+El método interno `VersionQueries::currentForLocale()` aplica la misma selección temporal que `current()`. Las consultas de requisitos solo consideran políticas activas, sin borrado lógico y con `requires_acceptance` verdadero. Dos subconsultas obtienen la última acción explícita y, si `requires_reacceptance` es falso, la última acción de versiones anteriores de la misma política e idioma. La primera prevalece. Si falta, un rechazo o retirada posterior en el historial anterior impide recuperar una aceptación más antigua. No se copian decisiones ni se anticipan versiones futuras. Se usan los indicadores actuales, sin reconstruir ajustes pasados. El listado valida al sujeto, consulta las versiones pendientes y carga sus políticas en bloque.
+
+### Contexto y conservación
+
+`DecisionContext` admite IP válida IPv4 o IPv6, User Agent UTF-8 de hasta 1024 bytes y un arreglo de metadatos de hasta 8192 bytes de JSON. No se consulta una petición HTTP. `policies.record_ip` y `policies.record_user_agent` solo se activan con el booleano verdadero. Los metadatos se guardan independientemente de esas opciones. La aplicación debe seleccionar campos permitidos, minimizar datos personales y restringir la lectura del historial.
+
+`PolicyAcceptance::setKeysForSaveQuery()` impide actualizar o eliminar instancias persistidas, incluidas las operaciones silenciosas que pasan por ese método. Las inserciones directas omiten las reglas de la acción. SQL directo, operaciones masivas y otras vías que omitan el modelo pueden alterar el historial. Se conservan las claves foráneas restrictivas sin disparadores ni cambios de esquema. El registro de una decisión o su retirada no determina automáticamente sus efectos legales.
+
 ## Alcance aprobado para fases posteriores
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores las reglas de aceptación, la inmutabilidad del historial de decisiones y la integración web y REST.
+El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la fachada, los eventos públicos y la integración web y REST.
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

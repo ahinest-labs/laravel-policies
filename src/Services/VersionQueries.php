@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  *
  * - __construct() comparte la normalización de idioma con los borradores.
  * - current() y currentAll() consultan la vigencia para un instante.
+ * - currentForLocale() permite aplicar filtros adicionales sobre la vigencia de un idioma.
  * - scheduled() devuelve publicaciones futuras.
  * - history() incluye publicaciones terminadas.
  * - effective() selecciona la última entrada antes de evaluar su finalización.
@@ -35,7 +36,18 @@ final class VersionQueries
      */
     public function current(string $code, string $locale, ?DateTimeInterface $at = null): ?PolicyVersion
     {
-        return $this->effective($at, $code)->where('locale', $this->paths->locale($locale))->first();
+        return $this->currentForLocale($locale, $code, $at)->first();
+    }
+
+    /**
+     * Comparte la selección temporal con las consultas de aceptación.
+     *
+     * @internal
+     * @return Builder<PolicyVersion>
+     */
+    public function currentForLocale(string $locale, ?string $code = null, ?DateTimeInterface $at = null): Builder
+    {
+        return $this->effective($at, $code)->where('policy_versions.locale', $this->paths->locale($locale));
     }
 
     /**

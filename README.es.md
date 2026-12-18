@@ -12,7 +12,7 @@
 
 Laravel Policies ofrece modelos Eloquent y migraciones para políticas legales, versiones de documentos e historial de decisiones por sujeto. Incluye descubrimiento del proveedor, configuración publicable y traducciones. La versión 1.0.0 aún no se ha publicado.
 
-El paquete almacena PDF privados y permite gestionar borradores, publicar con vigencia inmediata o futura, archivar, retirar y consultar el historial. Quedan pendientes los procesos de aceptación y los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
+El paquete almacena PDF privados y permite gestionar borradores, publicar con vigencia inmediata o futura, archivar, retirar y consultar el historial. Registra aceptaciones, rechazos y retiradas y permite consultar pendientes por idioma. Quedan pendientes los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
 
 ## Requisitos y compatibilidad
 
@@ -162,6 +162,50 @@ Prevalece la última entrada en vigor, independientemente del número de versió
 
 Usa las acciones para todas las transiciones. Las comprobaciones de instancia de Eloquent impiden editar o eliminar una versión publicada. Query Builder, las escrituras masivas, las operaciones silenciosas que omiten eventos y el SQL directo pueden eludir protecciones. Restringe el acceso directo a la base de datos y al disco. Ante un conflicto, vuelve a consultar la versión antes de decidir si reintentas la operación.
 
+### Decisiones y requisitos de aceptación
+
+`AcceptanceQueries` y `RecordDecision` comparan byte por byte el tipo polimórfico y el identificador del sujeto. Las diferencias de mayúsculas o acentos distinguen sujetos incluso si la intercalación del historial las ignora. La aplicación debe poder distinguir las claves en su propia tabla de sujetos. No se requiere migración ni conversión de claves.
+
+La aplicación debe autorizar cada operación, identificar al sujeto mediante un modelo Eloquent persistido (`$subject`) y conservar la versión concreta que le presentó (`$published` del ejemplo anterior). Usa datos de confianza. Mantén estables las claves numéricas, UUID o ULID y los alias del mapa polimórfico de Eloquent. Ejecuta las acciones fuera de una transacción existente.
+
+```php
+use Ahinest\LaravelPolicies\Actions\RecordDecision;
+use Ahinest\LaravelPolicies\DTOs\DecisionContext;
+use Ahinest\LaravelPolicies\Services\AcceptanceQueries;
+
+$record = app(RecordDecision::class);
+$queries = app(AcceptanceQueries::class);
+$context = new DecisionContext(metadata: ['source' => 'portal']);
+$decision = $record->accept($subject, $published, $context);
+
+$accepted = $queries->hasAcceptedCurrent($subject, 'site-terms', 'en');
+$pending = $queries->pending($subject, 'en');
+```
+
+Si la versión sigue vigente, `$accepted` vale `true` y `$pending` excluye esa versión. La aceptación puede ser voluntaria. Registrar una aceptación o una retirada no determina automáticamente sus efectos legales.
+
+`RecordDecision` devuelve una entrada `PolicyAcceptance`. Sus tres métodos reciben `($subject, $version, $context = null)`. `accept()` y `decline()` comprueban la vigencia después de bloquear la política y la versión en la conexión de escritura. Si cambió, lanzan `LogicException`. Vuelve a presentar el documento vigente antes de solicitar otra decisión. `withdraw()` retira una aceptación efectiva de la versión indicada, incluso histórica.
+
+Repetir la última acción del mismo sujeto y versión devuelve la fila original sin cambiar su contexto. Los reintentos de aceptación y rechazo también requieren vigencia. Tras una acción diferente se añade una entrada con hora UTC del servidor. InnoDB serializa los cambios por política. Ante un error de bloqueo, consulta de nuevo el estado antes de reintentar.
+
+| Método de `AcceptanceQueries` | Resultado |
+| --- | --- |
+| `latest($subject, $version)` | Última decisión de esa versión o `null`. |
+| `hasAccepted($subject, $version)` | La última acción de esa versión es `accepted`. |
+| `hasAcceptedCurrent($subject, $code, $locale)` | Aceptación explícita de la versión vigente. |
+| `satisfiesRequirement($subject, $code, $locale)` | No hay un requisito pendiente para ese código e idioma. |
+| `pending($subject, $locale)` | Versiones vigentes obligatorias pendientes con sus políticas cargadas en bloque. |
+| `history($subject, $policy = null, $version = null, $action = null)` | Historial por `recorded_at` e `id` descendentes. Combina filtros `Policy`, `PolicyVersion` y `PolicyAcceptanceAction`. |
+
+Sin versión vigente, incluso si la política está inactiva o eliminada, `hasAcceptedCurrent()` devuelve falso y `satisfiesRequirement()` devuelve verdadero. Las políticas con `requires_acceptance` falso tampoco generan pendientes. Para las obligatorias se aplican los indicadores actuales.
+
+- Con `requires_reacceptance` verdadero se exige aceptación explícita de la versión vigente.
+- Con `requires_reacceptance` falso prevalece la decisión explícita más reciente sobre la vigente. Si falta, cuenta la última decisión de versiones anteriores de la misma política e idioma. Un rechazo o retirada posterior impide recuperar una aceptación más antigua. Se excluyen versiones futuras y no se crean aceptaciones implícitas en el historial.
+
+`DecisionContext` recibe opcionalmente `ipAddress` (IPv4 o IPv6 válida), `userAgent` (UTF-8 de hasta 1024 bytes) y `metadata` (arreglo de hasta 8192 bytes de JSON). `policies.record_ip` (`POLICIES_RECORD_IP`) y `policies.record_user_agent` (`POLICIES_RECORD_USER_AGENT`) valen `false` por defecto. Activa cada opción con `true` solo si necesitas conservar ese dato. No se lee la petición HTTP. Los metadatos se guardan independientemente de ambas opciones. Selecciona solo campos necesarios y restringe el acceso al historial.
+
+Las instancias persistidas de `PolicyAcceptance` impiden cambios y eliminaciones. Las inserciones directas omiten las reglas de registro. El SQL directo, las operaciones masivas y otras vías que omitan las protecciones del modelo pueden alterar el historial.
+
 ## Pruebas
 
 Desde la raíz del paquete, usa PHP 8.3 y Composer 2.11. Pint tiene sus propias dependencias.
@@ -180,6 +224,8 @@ Las pruebas de persistencia usan SQLite en memoria por defecto. Para MariaDB, us
 Con PHP 8.3.37, las pruebas de persistencia y documentos pasaron en SQLite 3.54.1 (Laravel 10.50.5 y 13.48.0) y en MariaDB 10.11.19 (Laravel 13.48.0). Las pruebas documentales usan discos simulados. Una aplicación aislada de Laravel 13 comprobó el disco local. No se probó un servicio S3 real.
 
 Las pruebas de publicación pasaron en SQLite con Laravel 10.50.5 y 13.48.0, y en MariaDB con Laravel 13.48.0. La suite habitual simula instancias desactualizadas. Con el entorno aislado de MariaDB indicado, ejecuta por separado `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` para verificar la contención entre dos sesiones independientes.
+
+Las pruebas de aceptación cubren SQLite con Laravel 10 y 13 y MariaDB con Laravel 13. Ejecuta `php vendor/bin/phpunit tests/MariaDB/AcceptanceLockTest.php` por separado en el entorno aislado de MariaDB para comprobar que una decisión concurrente espera por el bloqueo y que un reintento tras la confirmación devuelve la entrada original.
 
 ## Historial de cambios
 
