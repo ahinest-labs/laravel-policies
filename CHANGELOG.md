@@ -6,6 +6,9 @@
 
 ### Added
 
+- Public read-only routes for current policies and verified PDF streams. **Routes and inline viewing are enabled by default.** Review access before deploying or set `POLICIES_WEB_ENABLED=false`. Rebuild configuration and route caches after changes.
+- English and Spanish Blade pages, language filtering, reversible URL segments for policy codes and customizable views through `policies-views`.
+- PDF delivery checks a private temporary copy and rechecks the effective version. Allow temporary disk space for concurrent requests. Set `POLICIES_WEB_INLINE_PDF=false` to keep downloads without the embedded viewer.
 - `PoliciesContract`, `PoliciesManager` and the `Policies` facade provide a shared interface for the catalog, documents, publications and acceptance history.
 - Validated policy creation, updates, soft deletion, restoration and administrative queries. Existing versions, PDFs and decisions survive soft deletion.
 - Thirteen Laravel events report committed changes. `EventDispatchException` distinguishes a delivery failure from a failed write and preserves any simultaneous document cleanup failure.

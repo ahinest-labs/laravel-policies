@@ -20,11 +20,13 @@ use Throwable;
  *
  * - __construct() recibe los servicios de configuración, discos, rutas y validación.
  * - exists(), readStream() y verify() consultan la ubicación persistida.
+ * - verifiedCopy() prepara una copia temporal privada de los bytes comprobados.
  * - withUpload() entrega metadatos verificados a la acción y compensa fallos.
  * - removeUnreferenced() limpia archivos sin referencias.
  * - disk() valida la ubicación antes del acceso.
  * - referenced() protege ubicaciones reservadas en la base de datos.
  * - matches() compara bytes y huella sin cargar el documento en memoria.
+ * - matchesStream() comparte la verificación entre el disco y la copia temporal.
  */
 final class PdfStorage
 {
@@ -56,13 +58,46 @@ final class PdfStorage
      */
     public function readStream(int $versionId): mixed
     {
-        $version = PolicyVersion::findOrFail($versionId);
+        $version = PolicyVersion::onWriteConnection()->findOrFail($versionId);
         $stream = $this->disk($version->disk, $version->file_path)->readStream($version->file_path);
         if (!is_resource($stream)) {
             throw new RuntimeException('No se pudo abrir el documento de la versión.');
         }
 
         return $stream;
+    }
+
+    /**
+     * Consume y cierra el origen incluso si no admite reposicionamiento. El receptor cierra la copia.
+     *
+     * @internal
+     * @param resource $source
+     * @return resource
+     */
+    public function verifiedCopy(PolicyVersion $version, mixed $source): mixed
+    {
+        $copy = null;
+        try {
+            $copy = tmpfile();
+            // Una copia local optimizada puede llegar al último byte sin activar todavía el indicador EOF.
+            if ($copy === false || stream_copy_to_stream($source, $copy, $version->file_size) !== $version->file_size
+                || fread($source, 1) !== '' || !feof($source) || !rewind($copy)
+                || !$this->matchesStream($copy, $version->file_size, $version->checksum) || !rewind($copy)) {
+                throw new RuntimeException('No se pudo preparar una copia íntegra del documento.');
+            }
+
+            return $copy;
+        } catch (Throwable $failure) {
+            if (is_resource($copy)) {
+                fclose($copy);
+            }
+
+            throw $failure;
+        } finally {
+            if (is_resource($source)) {
+                fclose($source);
+            }
+        }
     }
 
     /**
@@ -175,12 +210,22 @@ final class PdfStorage
         }
 
         try {
-            $hash = hash_init('sha256');
-            $bytes = hash_update_stream($hash, $stream, $size + 1);
-
-            return $bytes === $size && feof($stream) && hash_equals($checksum, hash_final($hash));
+            return $this->matchesStream($stream, $size, $checksum);
         } finally {
             fclose($stream);
         }
+    }
+
+    /**
+     * Requiere el final real del archivo y la huella registrada para esa versión.
+     *
+     * @param resource $stream
+     */
+    private function matchesStream(mixed $stream, int $size, string $checksum): bool
+    {
+        $hash = hash_init('sha256');
+        $bytes = hash_update_stream($hash, $stream, $size + 1);
+
+        return $bytes === $size && feof($stream) && hash_equals($checksum, hash_final($hash));
     }
 }

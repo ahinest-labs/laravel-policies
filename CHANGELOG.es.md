@@ -6,6 +6,9 @@
 
 ### Añadido
 
+- Rutas públicas de solo lectura para políticas vigentes y entrega de PDF verificados por stream. **Las rutas y el visor están habilitados por defecto.** Revisa el acceso antes de desplegar o define `POLICIES_WEB_ENABLED=false`. Reconstruye las cachés de configuración y rutas después de los cambios.
+- Páginas Blade en español e inglés, filtro de idioma, segmentos reversibles para los códigos de política y vistas personalizables mediante `policies-views`.
+- La entrega verifica una copia temporal privada y vuelve a comprobar la vigencia. Reserva espacio temporal para solicitudes simultáneas. Define `POLICIES_WEB_INLINE_PDF=false` para conservar la descarga sin el visor integrado.
 - `PoliciesContract`, `PoliciesManager` y la fachada `Policies` ofrecen una interfaz compartida para catálogo, documentos, publicaciones e historial de aceptaciones.
 - Creación y actualización validadas, borrado lógico, restauración y consultas administrativas de políticas. Se conservan versiones, PDF y decisiones tras el borrado lógico.
 - Trece eventos de Laravel notifican cambios confirmados. `EventDispatchException` distingue un fallo de entrega de un fallo de escritura y conserva cualquier error simultáneo de limpieza documental.

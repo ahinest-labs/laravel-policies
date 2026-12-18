@@ -4,9 +4,9 @@
 
 Composer carga `Ahinest\LaravelPolicies\` desde `src/`. Laravel descubre `Providers\PoliciesServiceProvider` mediante `extra.laravel.providers`. El proveedor usa `illuminate/support`. Eloquent y las migraciones requieren `illuminate/database`. Laravel proporciona ambos componentes.
 
-1. `register()` combina `config/policies.php` con las opciones de la aplicación mediante `mergeConfigFrom`. El valor del consumidor tiene prioridad.
+1. `register()` combina `config/policies.php` con las opciones de la aplicación si la configuración no está en caché. Los valores del consumidor tienen prioridad y el grupo `web` admite sustituciones parciales. La lista de middleware se reemplaza completa.
 2. `boot()` asocia `lang/` al espacio de traducciones indicado por `policies.translation_namespace`. El valor por defecto es `policies`. Laravel selecciona el idioma y gestiona el idioma de reserva.
-3. En consola, la etiqueta `policies-config` permite copiar la configuración al directorio de configuración de la aplicación. La instalación y el arranque no publican archivos por sí solos.
+3. En consola, las etiquetas `policies-config` y `policies-views` permiten copiar la configuración y las vistas respectivamente. La instalación y el arranque no publican archivos por sí solos.
 
 La clave `policies::messages.title` está disponible en español e inglés con el espacio predeterminado. Al cambiarlo se debe actualizar el prefijo en las llamadas al traductor.
 
@@ -161,7 +161,7 @@ El método interno `VersionQueries::currentForLocale()` aplica la misma selecci�
 | `accept`, `decline`, `withdrawAcceptance` | `RecordDecision` |
 | `latestDecision`, `hasAccepted`, `hasAcceptedCurrent`, `satisfiesRequirement`, `pending`, `acceptanceHistory` | `AcceptanceQueries` |
 
-El consumidor autoriza las operaciones y selecciona los datos de entrada. `readDocument(int $versionId)` abre un recurso interno sin comprobar permisos del usuario, vigencia ni integridad. El consumidor debe autorizar primero la versión exacta, verificarla cuando corresponda y cerrar el recurso. No se publica ninguna ruta ni URL.
+El consumidor autoriza las operaciones y selecciona los datos de entrada. `readDocument(int $versionId)` abre un recurso interno sin comprobar permisos del usuario, vigencia ni integridad. El consumidor debe autorizar primero la versión exacta, verificarla cuando corresponda y cerrar el recurso. Las rutas públicas no admiten un identificador de versión arbitrario.
 
 ### Catálogo
 
@@ -187,8 +187,31 @@ Las acciones invocan el despachador nativo una vez al salir de la transacción c
 
 Si el despachador o un listener síncrono lanza una excepción, `EventDispatchException` identifica el evento confirmado, encadena la causa y conserva en `cleanupFailure` la posible excepción de limpieza. Los efectos de listeners previos pueden persistir y los siguientes pueden no ejecutarse. No hay entrega duradera, reintento automático ni garantía de ejecución única de listeners. Un corte tras confirmar puede impedir la emisión. El consumidor gestiona la recuperación y cualquier listener en cola.
 
+## Lectura web de documentos publicados
+
+El proveedor registra el espacio de vistas `policies` con `loadViewsFrom()`. Si `policies.web.enabled` es verdadero, `loadRoutesFrom()` incorpora `routes/web.php` cuando Laravel no tiene ya las rutas en caché. Los controladores usan el contrato a través de `PublicVersions` y de la entrega PDF. Se aplican `web.prefix` y `web.middleware` a todo el grupo. La [guía de integración](../README.es.md#lectura-pública) detalla opciones, comandos y personalización.
+
+| Ruta GET predeterminada | Nombre | Operación |
+| --- | --- | --- |
+| `/policies` | `policies.index` | `currentAll()` y filtro opcional `?locale=es`. |
+| `/policies/{code}/{locale}` | `policies.show` | `current()` y ficha pública. |
+| `/policies/{code}/{locale}/pdf` | `policies.pdf` | Visualización nativa si `web.inline_pdf` es verdadero. |
+| `/policies/{code}/{locale}/download` | `policies.download` | Descarga como adjunto independientemente del visor. |
+
+`PolicyCode::segment()` conserva cadenas no vacías formadas por letras ASCII, dígitos, guiones y guiones bajos. Las demás se representan mediante `~` seguido de los bytes UTF-8 en hexadecimal minúsculo. `decode()` rechaza formas alternativas, tamaños excesivos y codificaciones inválidas. El código nunca se usa como ruta de archivo. Se comprueba su igualdad exacta frente a la fila para impedir que una intercalación insensible introduzca alias. El idioma sigue la normalización de `DocumentPath` sin sustituciones.
+
+El listado filtra la colección vigente y carga las políticas activas en bloque desde la conexión de escritura. Las vistas reciben arreglos con título, nombre del tipo, idioma, etiqueta de versión, fecha UTC y parámetros de enlace. Los textos se escapan con Blade. La aplicación puede sustituir las cuatro plantillas bajo `resources/views/vendor/policies`. El idioma de la interfaz depende de Laravel y es independiente del idioma del documento.
+
+### Integridad y carrera con la retirada
+
+1. `PdfController` resuelve la versión pública y abre el origen una vez con `readDocument($version->id)`. `PdfStorage::verifiedCopy()` copia hasta el tamaño esperado a un archivo temporal y comprueba el final del origen con una lectura adicional. Cierra el origen incluso ante errores. Verifica los bytes y el SHA-256 de la copia con la misma función que usa la publicación.
+2. Se vuelve a consultar la vigencia tras preparar la copia. La ausencia, alteración, indisponibilidad o sustitución del documento impide responder con su contenido. Se devuelve un 404 sin detalles del almacenamiento. Para HEAD se cierra la copia sin transmitir el cuerpo.
+3. El callback de la respuesta vuelve a consultar la vigencia antes del primer byte y transmite la misma copia verificada. La cierra al terminar o ante un fallo. No se mantiene una transacción abierta durante la transferencia. Si ya salieron las cabeceras, una retirada detectada impide emitir el cuerpo pero no puede cambiar el estado HTTP. Una retirada posterior al inicio no recupera los bytes enviados.
+
+Las respuestas indican `private, no-store`. El PDF usa un nombre ASCII derivado del idioma validado, `application/pdf`, `nosniff`, una política restrictiva de contenido y restricciones al mismo origen para la integración. El visor nativo y estos controles no descartan contenido activo. La aplicación decide si los documentos pueden ser públicos, aplica el middleware y protege el directorio temporal. Para documentos no confiables se recomienda deshabilitar la vista integrada o utilizar un origen aislado. Cada solicitud necesita espacio temporal y una lectura completa del almacenamiento, también para adaptadores remotos.
+
 ## Alcance aprobado para fases posteriores
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la integración web y REST.
+El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la API REST.
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

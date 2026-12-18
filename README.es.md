@@ -12,7 +12,9 @@
 
 Laravel Policies ofrece modelos Eloquent y migraciones para políticas legales, versiones de documentos e historial de decisiones por sujeto. Incluye descubrimiento del proveedor, configuración publicable y traducciones. La versión 1.0.0 aún no se ha publicado.
 
-El paquete almacena PDF privados y permite gestionar borradores, publicar con vigencia inmediata o futura, archivar, retirar y consultar el historial. Registra aceptaciones, rechazos y retiradas y permite consultar pendientes por idioma. Quedan pendientes los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
+El paquete almacena PDF privados y permite gestionar borradores, publicar con vigencia inmediata o futura, archivar, retirar y consultar el historial. Registra aceptaciones, rechazos y retiradas y permite consultar pendientes por idioma. Las páginas Blade públicas listan los documentos vigentes y permiten verlos y descargarlos. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
+
+> **Antes de desplegar**, revisa las rutas públicas. Los documentos vigentes son de lectura pública por defecto. Define `POLICIES_WEB_ENABLED=false` para deshabilitar estas rutas y reconstruye las cachés de configuración y rutas que utilices.
 
 ## Requisitos y compatibilidad
 
@@ -75,6 +77,44 @@ El comando crea `config/policies.php` y conserva el archivo si ya existe. Usa `t
 Usa un directorio exclusivo fuera de la raíz pública. Cada segmento admite letras ASCII, dígitos, guiones y guiones bajos. La aplicación debe autorizar el acceso y proteger el disco, incluidas las ACL de Windows. Conserva la configuración de los discos anteriores al cambiar de destino.
 
 Para un almacenamiento compatible con S3, instala el [adaptador S3 de Laravel](https://laravel.com/docs/13.x/filesystem#s3-driver-configuration) en la aplicación. Define un disco privado en `config/filesystems.php` con el bucket, las credenciales, la región y el endpoint del proveedor. Asigna su nombre a `POLICIES_DISK`. El disco debe admitir consultas de existencia, escritura privada, lectura inmediata por stream y eliminación. El paquete no instala el adaptador.
+
+### Lectura pública
+
+| Opción en `config/policies.php` | Variable de entorno | Predeterminado |
+| --- | --- | --- |
+| `web.enabled` | `POLICIES_WEB_ENABLED` | `true` |
+| `web.prefix` | `POLICIES_WEB_PREFIX` | `policies` |
+| `web.middleware` | — | `['web']` |
+| `web.inline_pdf` | `POLICIES_WEB_INLINE_PDF` | `true` |
+
+La aplicación puede sustituir la lista completa de middleware, incluso por un arreglo vacío. El grupo `web` no exige autenticación por sí solo. Añade los controles de acceso necesarios o desactiva todas las rutas con `web.enabled`. Si utilizas cachés, ejecuta `php artisan config:cache` y después `php artisan route:cache` al cambiar la configuración. Comprueba que el prefijo y los nombres no colisionen con los de tu aplicación.
+
+| Ruta predeterminada | Nombre estable |
+| --- | --- |
+| `GET /policies` | `policies.index` |
+| `GET /policies/{code}/{locale}` | `policies.show` |
+| `GET /policies/{code}/{locale}/pdf` | `policies.pdf` |
+| `GET /policies/{code}/{locale}/download` | `policies.download` |
+
+El listado muestra una versión vigente por política activa e idioma. Usa `/policies?locale=es` para filtrarlo. Sin coincidencias se muestra un listado vacío. La ficha y los PDF devuelven 404 si no hay una versión vigente para el código e idioma indicados. No se busca otro idioma. El idioma de los textos de la interfaz depende de Laravel.
+
+Los códigos de letras ASCII, dígitos, guiones y guiones bajos se usan directamente. Para los demás, `PolicyCode::segment()` devuelve `~` y los bytes UTF-8 en hexadecimal minúsculo. Por ejemplo, `a/b` se representa como `~612f62`. Se conserva el código original. Usa siempre el método al construir enlaces desde Blade o al entregar la URL a tu frontend.
+
+```blade
+<a href="{{ route('policies.show', ['code' => \Ahinest\LaravelPolicies\Http\PolicyCode::segment($policy->code), 'locale' => 'en']) }}">
+    {{ $policy->name }}
+</a>
+```
+
+Publica las vistas con `php artisan vendor:publish --tag=policies-views`. Personaliza `layout.blade.php`, `index.blade.php`, `show.blade.php` y `metadata.blade.php` en `resources/views/vendor/policies`. Se pueden sustituir por separado. El listado recibe `$items`, la ficha recibe `$item` y `$inline`. Cada elemento contiene `title`, `type`, `locale`, `version`, `effectiveAt` y `route`. Usa por ejemplo `route('policies.download', $item['route'])`. Conserva el escape de Blade. Las vistas son autónomas y usan el espacio de traducciones configurado.
+
+#### Visualización y descarga
+
+Con `web.inline_pdf=false` se oculta el visor y la ruta `policies.pdf` devuelve 404. La descarga sigue disponible como adjunto. La vista integrada usa un `iframe` y depende del visor nativo y de la configuración del navegador. La validación básica y la huella no descartan contenido activo o malicioso. Si se deben visualizar documentos no confiables, utiliza un origen aislado sin las credenciales de la aplicación y evalúa los archivos antes de publicarlos.
+
+El servidor abre el PDF privado una vez y comprueba tamaño y SHA-256 sobre una copia temporal que después transmite. Se necesita espacio temporal protegido por cada transferencia. Con discos remotos hay que leer el objeto completo antes del primer byte. No se generan enlaces al disco ni se implementan descargas parciales. Un documento ausente, alterado o ilegible devuelve 404 sin detalles de almacenamiento.
+
+Se revisa la vigencia tras preparar la copia y al comenzar el envío. Si ya salieron las cabeceras, solo se puede interrumpir el cuerpo. No se pueden retirar bytes ya enviados ni copias guardadas. Respeta `Cache-Control: private, no-store` en proxies y CDN. `readDocument()` es una operación interna y no sustituye estos controles.
 
 ## Uso
 
