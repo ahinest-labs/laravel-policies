@@ -42,8 +42,42 @@ Las tres tablas tienen una clave primaria `id` bigint autoincremental. En SQLite
 
 Usar UTC en Laravel y en la sesión de MariaDB (`+00:00`). Convertir los instantes a UTC antes de asignarlos. Los campos temporales tienen precisión de segundos y no conservan el huso original. SQLite requiere claves foráneas activas. En MariaDB se usa InnoDB con `utf8mb4`. La comparación de códigos, versiones e idiomas depende de la intercalación de la base de datos.
 
+## Gestión documental
+
+El contenedor resuelve las acciones y los servicios por constructor. Se usan `illuminate/http` para `UploadedFile`, `illuminate/contracts` para la configuración y el administrador de discos, e `illuminate/filesystem` para el adaptador. La aplicación autoriza cada operación antes de llamar al paquete.
+
+| Configuración | Entorno | Predeterminado | Alcance |
+| --- | --- | --- | --- |
+| `policies.disk` | `POLICIES_DISK` | `local` | Disco privado de Laravel para nuevas cargas. |
+| `policies.directory` | `POLICIES_DIRECTORY` | `policies` | Directorio relativo. Los segmentos admiten letras ASCII, números, guion y guion bajo. |
+| `policies.max_size_kb` | `POLICIES_MAX_SIZE_KB` | `10240` | Entero positivo en unidades de 1024 bytes. |
+
+### Validación y ubicación
+
+1. `PdfValidator::validate($file)` comprueba el estado de la carga, la lectura y el tamaño real. Fileinfo determina el MIME del contenido. Se comprueban la cabecera PDF 1.0–1.7 o 2.0, el cierre `%%EOF`, el desplazamiento `startxref` y el inicio de una tabla u objeto de referencias. Devuelve `file_size` y `checksum` SHA-256 calculados por bloques. Es una comprobación básica que puede rechazar variantes no reconocidas y no descarta contenido malicioso.
+2. `DocumentPath::locale()` acepta dos o tres letras y una región o escritura opcional. Normaliza mayúsculas y guiones bajos, por ejemplo `ES_MX` pasa a `es-mx`. `generate()` forma `directorio/policy_id/locale/uuid.pdf`. `check()` limita segmentos y longitud, y comprueba enlaces y límites físicos en discos locales. Los documentos anteriores a esta convención requieren una ubicación compatible.
+3. `PdfStorage::withUpload()` es una operación interna. Rechaza discos declarados públicos, nombres ocupados y rutas ya referenciadas. Solicita visibilidad privada, escribe mediante Laravel Filesystem y relee el resultado por stream antes de persistir metadatos. El directorio debe ser exclusivo del paquete y estar protegido frente a escrituras externas. La comprobación de existencia y la escritura son operaciones separadas. El UUID reduce el riesgo de colisión pero el adaptador genérico no garantiza creación exclusiva frente a escritores externos.
+
+### Acciones sobre borradores
+
+- `CreateDraft::execute($policyId, $title, $version, $locale, $file)` devuelve una `PolicyVersion` en estado `draft`. Comprueba la política antes de transferir el archivo y vuelve a consultarla bajo bloqueo dentro de la transacción. La política debe existir, estar activa y conservarse sin borrado lógico.
+- `ModifyDraft::replace($version, $file)` devuelve otra instancia de la misma fila con la nueva ubicación y huella. `ModifyDraft::delete($version)` elimina la fila. Ambas operaciones consultan el estado persistido, exigen `draft`, `published_at` nulo y ausencia de historial. Las acciones dependen de que la aplicación conserve la evidencia de publicación.
+- La segunda lectura usa `lockForUpdate()` y compara ubicación, política e idioma con los valores originales de la instancia. Una ruta nueva invalida copias anteriores. MariaDB usa el bloqueo de fila de InnoDB. SQLite arbitra las escrituras a nivel de base de datos y puede devolver un error de bloqueo. Tras un conflicto se debe consultar de nuevo la versión antes de decidir si se reintenta.
+
+### Integridad, errores y limpieza
+
+`PdfStorage::exists($versionId)`, `readStream($versionId)` y `verify($versionId)` consultan el disco y la ruta registrados. Conservar la definición de los discos históricos aunque cambie el predeterminado. El consumidor cierra el stream de lectura. La verificación es independiente, compara bytes y SHA-256, y devuelve falso si falta el archivo o hay diferencias. Los fallos al abrir el stream se propagan. La huella depende de que la aplicación proteja los metadatos.
+
+Las acciones requieren una transacción propia. La transferencia se realiza fuera del bloqueo. Ante un fallo de escritura o persistencia, `removeUnreferenced()` intenta retirar la copia nueva. Tras confirmar un reemplazo o una eliminación retira el archivo anterior. Antes de borrar se comprueban referencias en la conexión de escritura. Si la limpieza falla, `DocumentCleanupException` conserva `disk`, `path`, `cleanupFailure` y la causa previa. Tratar estos datos como internos. Revisar el estado confirmado antes de reintentar.
+
+El disco y la base de datos no comparten una transacción. Un corte de proceso, una respuesta ambigua del servidor o un error de limpieza pueden dejar objetos sin referencia. La aplicación debe conciliar las filas y el almacenamiento antes de eliminar sobrantes. Las escrituras directas por SQL o Eloquent omiten estos controles.
+
+### Discos remotos
+
+Para S3 o servicios compatibles, la aplicación instala el adaptador de su versión de Laravel y define el disco en `config/filesystems.php`, con credenciales, región, bucket y endpoint del proveedor. Debe permitir comprobar existencia, escribir, leer y eliminar en el prefijo autorizado, mantener el acceso privado y soportar la lectura inmediata de la copia. Verificar permisos, visibilidad y compatibilidad del proveedor antes de usarlo. En Windows verificar las ACL de la raíz local, ya que los bits de permisos Unix no las representan.
+
 ## Alcance aprobado para fases posteriores
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la gestión de PDF, las reglas de publicación, vigencia y aceptación, y la integración web y REST. La inmutabilidad de versiones publicadas y entradas del historial sigue pendiente. Las restricciones referenciales por sí solas no impiden modificar registros.
+El [plan de trabajo](ROADMAP.md) reserva para fases posteriores las reglas de publicación, vigencia y aceptación, y la integración web y REST. La inmutabilidad integral de versiones publicadas y entradas del historial sigue pendiente.
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

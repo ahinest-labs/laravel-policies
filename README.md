@@ -12,11 +12,11 @@
 
 Laravel Policies provides Eloquent models and migrations for legal policies, document versions and a history of decisions by subject. It includes provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
 
-This phase covers persistence only. PDF handling, publication and effective date rules, acceptance workflows, immutability of published versions and history, and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
+The package stores private PDF documents and manages drafts. Publication, effective date rules, acceptance workflows, full immutability and HTTP endpoints are pending. The application remains responsible for consent screens, cookies and access control.
 
 ## Requirements and compatibility
 
-PHP `^8.1` with `illuminate/support` and `illuminate/database` 10–13. Laravel provides both components. Use SQLite with foreign keys enabled or MariaDB with InnoDB. The table shows local infrastructure tests and the configured CI matrix. Persistence checks are listed under [Testing](#testing).
+PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contracts`, `database`, `filesystem`, `http` and `support`. Use SQLite with foreign keys enabled or MariaDB with InnoDB. The table covers infrastructure tests and the configured CI matrix. See [Testing](#testing) for feature checks.
 
 | Laravel | Minimum PHP | PHP tested locally | PHP configured in CI |
 | --- | --- | --- | --- |
@@ -64,6 +64,18 @@ php artisan vendor:publish --tag=policies-config
 
 This creates `config/policies.php` and preserves an existing file. Set `translation_namespace` to a unique, non-empty string. The default is `policies`. If you change it, replace the prefix before `::` in translation keys.
 
+### Private PDF storage
+
+| Key | Environment variable | Default |
+| --- | --- | --- |
+| `policies.disk` | `POLICIES_DISK` | `local` |
+| `policies.directory` | `POLICIES_DIRECTORY` | `policies` |
+| `policies.max_size_kb` | `POLICIES_MAX_SIZE_KB` | `10240` (10 MiB) |
+
+Use an exclusive directory outside the web root. Each path segment may contain ASCII letters, digits, hyphens and underscores. The application must authorize access and protect the disk, including Windows ACLs. Keep old disks configured when switching destinations.
+
+For S3-compatible storage, install the [Laravel S3 adapter](https://laravel.com/docs/13.x/filesystem#s3-driver-configuration) in the application. Configure a private disk in `config/filesystems.php` with the provider’s bucket, credentials, region and endpoint. Set `POLICIES_DISK` to its name. The disk must support existence checks, private writes, immediate stream reads and deletion. The package does not install the adapter.
+
 ## Usage
 
 With the default configuration, run these calls after Laravel boots.
@@ -91,6 +103,35 @@ $policy->versions()->count(); // 0
 
 Foreign keys prevent physical deletion of policies with versions and versions with decisions.
 
+### Draft documents
+
+Use the active policy above and an authorized `Illuminate\Http\UploadedFile` in `$upload`. Call the actions outside any existing database transaction. The example reads the first five bytes after checking integrity.
+
+```php
+use Ahinest\LaravelPolicies\Actions\CreateDraft;
+use Ahinest\LaravelPolicies\Services\PdfStorage;
+
+$draft = app(CreateDraft::class)->execute($policy->id, 'Site terms', '1.0', 'en', $upload);
+$documents = app(PdfStorage::class);
+
+if ($documents->verify($draft->id)) {
+    $stream = $documents->readStream($draft->id);
+    try {
+        $header = fread($stream, 5); // %PDF-
+    } finally {
+        fclose($stream);
+    }
+}
+```
+
+Each upload checks readability, real size (1 KB = 1024 bytes), content MIME, PDF header, cross-reference offset and end marker. This basic check cannot detect all malformed or malicious PDFs. The application is responsible for any additional scanning. The generated path uses a UUID and a normalized locale such as `es-mx` for `ES_MX`.
+
+On `PdfStorage`, `exists($id)` checks the original disk. `verify($id)` compares byte count and SHA-256 by stream and returns false for missing or altered files. `readStream($id)` opens a separate stream without verifying it. Close it after use. Storage errors can raise exceptions.
+
+Resolve `Ahinest\LaravelPolicies\Actions\ModifyDraft` from the container. `replace($draft, $upload)` returns the updated version. Use that instance for subsequent changes. `delete($draft)` removes the row and attempts to remove the file. Both operations require a current draft with no publication date or acceptance history. Direct model writes bypass these checks.
+
+Storage and database changes are not atomic. The package attempts to discard a new file if persistence fails, and removes the old one only after commit. If `DocumentCleanupException` occurs, inspect the saved version and reconcile unreferenced files before retrying.
+
 ## Testing
 
 From the package root, use PHP 8.3 and Composer 2.11. Pint has its own dependencies.
@@ -106,7 +147,7 @@ composer lint
 
 Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable local instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Each test runs and rolls back migrations.
 
-On PHP 8.3.37, persistence tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0).
+On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. No live S3 service was tested.
 
 ## Changelog
 

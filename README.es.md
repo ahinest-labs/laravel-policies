@@ -12,11 +12,11 @@
 
 Laravel Policies ofrece modelos Eloquent y migraciones para políticas legales, versiones de documentos e historial de decisiones por sujeto. Incluye descubrimiento del proveedor, configuración publicable y traducciones. La versión 1.0.0 aún no se ha publicado.
 
-Esta fase cubre solo la persistencia. Quedan pendientes la gestión de PDF, las reglas de publicación y vigencia, los procesos de aceptación, la inmutabilidad de versiones publicadas e historial y los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
+El paquete almacena documentos PDF privados y gestiona borradores. Quedan pendientes la publicación, las reglas de vigencia, los procesos de aceptación, la inmutabilidad integral y los endpoints HTTP. La aplicación conserva la responsabilidad sobre las pantallas de consentimiento, las cookies y el control de acceso.
 
 ## Requisitos y compatibilidad
 
-PHP `^8.1` con `illuminate/support` e `illuminate/database` 10–13. Laravel proporciona ambos componentes. Usa SQLite con claves foráneas activas o MariaDB con InnoDB. La tabla recoge las pruebas locales de infraestructura y la matriz de CI configurada. Las verificaciones de persistencia figuran en [Pruebas](#pruebas).
+PHP `^8.1` con Fileinfo y Laravel 10–13. Laravel proporciona `illuminate/contracts`, `database`, `filesystem`, `http` y `support`. Usa SQLite con claves foráneas activas o MariaDB con InnoDB. La tabla recoge las pruebas de infraestructura y la matriz de CI configurada. Consulta las verificaciones funcionales en [Pruebas](#pruebas).
 
 | Laravel | PHP mínimo | PHP probado localmente | PHP configurado en CI |
 | --- | --- | --- | --- |
@@ -64,6 +64,18 @@ php artisan vendor:publish --tag=policies-config
 
 El comando crea `config/policies.php` y conserva el archivo si ya existe. Usa `translation_namespace` con una cadena única y no vacía. El valor predeterminado es `policies`. Si lo cambias, sustituye el prefijo anterior a `::` en las claves de traducción.
 
+### Almacenamiento privado de PDF
+
+| Clave | Variable de entorno | Predeterminado |
+| --- | --- | --- |
+| `policies.disk` | `POLICIES_DISK` | `local` |
+| `policies.directory` | `POLICIES_DIRECTORY` | `policies` |
+| `policies.max_size_kb` | `POLICIES_MAX_SIZE_KB` | `10240` (10 MiB) |
+
+Usa un directorio exclusivo fuera de la raíz pública. Cada segmento admite letras ASCII, dígitos, guiones y guiones bajos. La aplicación debe autorizar el acceso y proteger el disco, incluidas las ACL de Windows. Conserva la configuración de los discos anteriores al cambiar de destino.
+
+Para un almacenamiento compatible con S3, instala el [adaptador S3 de Laravel](https://laravel.com/docs/13.x/filesystem#s3-driver-configuration) en la aplicación. Define un disco privado en `config/filesystems.php` con el bucket, las credenciales, la región y el endpoint del proveedor. Asigna su nombre a `POLICIES_DISK`. El disco debe admitir consultas de existencia, escritura privada, lectura inmediata por stream y eliminación. El paquete no instala el adaptador.
+
 ## Uso
 
 Con la configuración predeterminada, ejecuta estas llamadas después del arranque de Laravel.
@@ -91,6 +103,35 @@ $policy->versions()->count(); // 0
 
 Las claves foráneas impiden eliminar físicamente políticas con versiones y versiones con decisiones.
 
+### Documentos en borrador
+
+Usa la política activa del ejemplo anterior y una carga autorizada `Illuminate\Http\UploadedFile` en `$upload`. Ejecuta las acciones fuera de cualquier transacción de base de datos existente. El ejemplo lee los primeros cinco bytes después de verificar la integridad.
+
+```php
+use Ahinest\LaravelPolicies\Actions\CreateDraft;
+use Ahinest\LaravelPolicies\Services\PdfStorage;
+
+$draft = app(CreateDraft::class)->execute($policy->id, 'Site terms', '1.0', 'en', $upload);
+$documents = app(PdfStorage::class);
+
+if ($documents->verify($draft->id)) {
+    $stream = $documents->readStream($draft->id);
+    try {
+        $header = fread($stream, 5); // %PDF-
+    } finally {
+        fclose($stream);
+    }
+}
+```
+
+Cada carga comprueba legibilidad, tamaño real (1 KB = 1024 bytes), MIME del contenido, cabecera PDF, posición de las referencias y marcador final. Esta comprobación básica puede admitir PDF maliciosos o defectuosos. La aplicación es responsable de cualquier análisis adicional. La ruta generada usa un UUID y un idioma normalizado, por ejemplo `es-mx` para `ES_MX`.
+
+En `PdfStorage`, `exists($id)` consulta el disco original. `verify($id)` compara los bytes y el SHA-256 por stream y devuelve falso si el archivo falta o cambió. `readStream($id)` abre un stream independiente sin verificarlo. Ciérralo después de usarlo. Los errores del disco pueden generar excepciones.
+
+Resuelve `Ahinest\LaravelPolicies\Actions\ModifyDraft` desde el contenedor. `replace($draft, $upload)` devuelve la versión actualizada. Usa esa instancia para los cambios posteriores. `delete($draft)` elimina la fila e intenta retirar el archivo. Ambas operaciones exigen una copia actual del borrador sin fecha de publicación ni historial de decisiones. Las escrituras directas sobre el modelo omiten estos controles.
+
+El almacenamiento y la base de datos no comparten una transacción atómica. El paquete intenta descartar la copia nueva si falla la persistencia y retira la anterior solo después de confirmar el cambio. Ante `DocumentCleanupException`, comprueba la versión guardada y concilia los archivos sin referencias antes de reintentar.
+
 ## Pruebas
 
 Desde la raíz del paquete, usa PHP 8.3 y Composer 2.11. Pint tiene sus propias dependencias.
@@ -106,7 +147,7 @@ composer lint
 
 Las pruebas de persistencia usan SQLite en memoria por defecto. Para MariaDB, usa una instancia local desechable con una base vacía `laravel_policies_test` y un usuario `policies_test` limitado a esa base. Define `POLICIES_TEST_MARIADB_PORT` y `POLICIES_TEST_MARIADB_PASSWORD` para el proceso de pruebas. Cada prueba ejecuta y revierte las migraciones.
 
-Con PHP 8.3.37, las pruebas de persistencia pasaron en SQLite 3.54.1 (Laravel 10.50.5 y 13.48.0) y en MariaDB 10.11.19 (Laravel 13.48.0).
+Con PHP 8.3.37, las pruebas de persistencia y documentos pasaron en SQLite 3.54.1 (Laravel 10.50.5 y 13.48.0) y en MariaDB 10.11.19 (Laravel 13.48.0). Las pruebas documentales usan discos simulados. Una aplicación aislada de Laravel 13 comprobó el disco local. No se probó un servicio S3 real.
 
 ## Historial de cambios
 
