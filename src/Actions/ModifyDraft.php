@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Actions;
 
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
+use Ahinest\LaravelPolicies\Events\PolicyVersionDeleted;
+use Ahinest\LaravelPolicies\Events\PolicyVersionUpdated;
+use Ahinest\LaravelPolicies\Events\VersionEvent;
+use Ahinest\LaravelPolicies\Exceptions\DocumentCleanupException;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\PdfStorage;
 use Ahinest\LaravelPolicies\Services\VersionLock;
@@ -18,6 +22,7 @@ use RuntimeException;
  * - __construct() recibe el almacenamiento privado.
  * - replace() sustituye el archivo tras verificar la versión actual.
  * - delete() elimina el registro antes de retirar el archivo.
+ * - finish() notifica el cambio confirmado aunque falle la limpieza posterior.
  * - current() detecta copias obsoletas antes de transferir archivos.
  * - assertEditable() valida el estado persistido y la ausencia de historial.
  */
@@ -49,8 +54,7 @@ final class ModifyDraft
 
         $draft = $this->storage->withUpload($original->policy_id, $original->locale, $file, $persist);
 
-        // La limpieza posterior al commit nunca debe compensar el documento recién confirmado.
-        $this->storage->removeUnreferenced($original->disk, $original->file_path);
+        $this->finish($original, new PolicyVersionUpdated($draft));
 
         return $draft;
     }
@@ -68,7 +72,22 @@ final class ModifyDraft
             }
         });
 
-        $this->storage->removeUnreferenced($original->disk, $original->file_path);
+        $this->finish($original, new PolicyVersionDeleted($original));
+    }
+
+    /**
+     * La limpieza del documento anterior y la entrega se realizan fuera de la compensación de cargas.
+     */
+    private function finish(PolicyVersion $original, VersionEvent $event): void
+    {
+        $cleanup = null;
+        try {
+            $this->storage->removeUnreferenced($original->disk, $original->file_path);
+        } catch (DocumentCleanupException $failure) {
+            $cleanup = $failure;
+        }
+
+        $event->dispatch($cleanup);
     }
 
     /**

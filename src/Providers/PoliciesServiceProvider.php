@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Ahinest\LaravelPolicies\Providers;
 
+use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
+use Ahinest\LaravelPolicies\Services\PoliciesManager;
 use Illuminate\Support\ServiceProvider;
 
 /**
  * Integra la configuración, las traducciones y las migraciones en Laravel.
  *
- * - register() conserva los ajustes de la aplicación.
+ * - register() vincula el contrato y conserva los ajustes de la aplicación.
  * - boot() registra idiomas, migraciones y la publicación de la configuración.
  */
 final class PoliciesServiceProvider extends ServiceProvider
@@ -17,10 +19,11 @@ final class PoliciesServiceProvider extends ServiceProvider
     private const CONFIG_PATH = __DIR__ . '/../../config/policies.php';
 
     /**
-     * Completa las claves que la aplicación no haya definido.
+     * Comparte la implementación entre la inyección de dependencias y la fachada.
      */
     public function register(): void
     {
+        $this->app->singleton(PoliciesContract::class, PoliciesManager::class);
         $this->mergeConfigFrom(self::CONFIG_PATH, 'policies');
     }
 

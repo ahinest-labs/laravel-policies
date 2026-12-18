@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Actions;
 
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
+use Ahinest\LaravelPolicies\Events\PolicyVersionPublished;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\PdfStorage;
@@ -39,7 +40,7 @@ final class PublishVersion
      */
     public function execute(PolicyVersion $version, ?DateTimeInterface $effectiveAt = null): PolicyVersion
     {
-        return $this->lock->run($version, function (PolicyVersion $draft, Policy $policy) use ($effectiveAt) {
+        $result = $this->lock->run($version, function (PolicyVersion $draft, Policy $policy) use ($effectiveAt) {
             if (!$policy->is_active || $policy->trashed()) {
                 throw new LogicException('La política debe estar activa y sin borrar.');
             }
@@ -79,5 +80,8 @@ final class PublishVersion
 
             return $draft->refresh();
         });
+        (new PolicyVersionPublished($result))->dispatch();
+
+        return $result;
     }
 }

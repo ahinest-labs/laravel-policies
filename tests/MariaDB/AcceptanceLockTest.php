@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Tests\MariaDB;
 
 use Ahinest\LaravelPolicies\Actions\CreateDraft;
+use Ahinest\LaravelPolicies\Actions\ManagePolicy;
 use Ahinest\LaravelPolicies\Actions\PublishVersion;
 use Ahinest\LaravelPolicies\Actions\RecordDecision;
+use Ahinest\LaravelPolicies\Events\PolicyAccepted;
+use Ahinest\LaravelPolicies\Events\PolicyUpdated;
 use Ahinest\LaravelPolicies\Models\PolicyAcceptance;
 use Ahinest\LaravelPolicies\Tests\Fixtures\MinimalPdf;
 use Ahinest\LaravelPolicies\Tests\Fixtures\NumericSubject;
@@ -15,13 +18,14 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 /**
  * Comprueba la exclusión de escritores en dos sesiones de MariaDB.
  *
- * - testConcurrentRetry() fuerza contención durante la inserción y reintenta tras confirmar.
+ * - testConcurrentRetry() comprueba el bloqueo del catálogo, el reintento y el evento confirmado.
  */
 final class AcceptanceLockTest extends PersistenceTestCase
 {
@@ -43,7 +47,8 @@ final class AcceptanceLockTest extends PersistenceTestCase
             'database.connections.competitor' => config('database.connections.policies_test'),
         ]);
         $file = UploadedFile::fake()->createWithContent('terms.pdf', MinimalPdf::CONTENT);
-        $draft = app(CreateDraft::class)->execute($this->createPolicy()->id, 'Terms', '1', 'es', $file);
+        $policy = $this->createPolicy();
+        $draft = app(CreateDraft::class)->execute($policy->id, 'Terms', '1', 'es', $file);
         $version = app(PublishVersion::class)->execute($draft);
         $action = app(RecordDecision::class);
         $competitor = DB::connection('competitor');
@@ -57,8 +62,14 @@ final class AcceptanceLockTest extends PersistenceTestCase
             NumericSubject::findOrFail($subject->id),
             $version
         ));
+        $delivered = [];
+        Event::listen([PolicyAccepted::class, PolicyUpdated::class], static function ($event) use (&$delivered, $competitor): void {
+            self::assertSame(0, DB::transactionLevel());
+            $delivered[] = $event::class;
+            self::assertSame(1, $competitor->table('policy_acceptances')->count());
+        });
         $blocked = false;
-        PolicyAcceptance::creating(function () use ($retry, &$blocked): void {
+        PolicyAcceptance::creating(function () use ($retry, $policy, &$blocked): void {
             self::assertSame('policies_test', DB::getDefaultConnection());
             self::assertSame(1, DB::transactionLevel());
             try {
@@ -68,6 +79,13 @@ final class AcceptanceLockTest extends PersistenceTestCase
                 self::assertSame(1205, $error->errorInfo[1]);
                 $blocked = true;
             }
+
+            try {
+                DB::usingConnection('competitor', fn () => app(ManagePolicy::class)->update($policy, ['is_active' => false]));
+                self::fail('Se desactivó la política durante la decisión.');
+            } catch (QueryException $error) {
+                self::assertSame(1205, $error->errorInfo[1]);
+            }
         });
 
         try {
@@ -75,6 +93,8 @@ final class AcceptanceLockTest extends PersistenceTestCase
             self::assertTrue($blocked);
             self::assertSame($first->id, $retry()->id);
             self::assertSame(1, PolicyAcceptance::count());
+            self::assertTrue($policy->fresh()->is_active);
+            self::assertSame([PolicyAccepted::class], $delivered);
         } finally {
             DB::purge('competitor');
         }

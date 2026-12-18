@@ -6,6 +6,9 @@
 
 ### Añadido
 
+- `PoliciesContract`, `PoliciesManager` y la fachada `Policies` ofrecen una interfaz compartida para catálogo, documentos, publicaciones e historial de aceptaciones.
+- Creación y actualización validadas, borrado lógico, restauración y consultas administrativas de políticas. Se conservan versiones, PDF y decisiones tras el borrado lógico.
+- Trece eventos de Laravel notifican cambios confirmados. `EventDispatchException` distingue un fallo de entrega de un fallo de escritura y conserva cualquier error simultáneo de limpieza documental.
 - `RecordDecision` registra aceptación, rechazo y retirada para un sujeto y una versión concretos. Los reintentos consecutivos devuelven la misma entrada. El registro de IP y User Agent está desactivado por defecto.
 - `AcceptanceQueries` distingue la aceptación explícita del cumplimiento de un requisito y permite consultar versiones pendientes por idioma e historial filtrado.
 - Vigencia inmediata o programada, archivo y retirada explícitos y consultas de vigencia e historial.
@@ -21,6 +24,7 @@
 
 ### Cambios
 
+- Los códigos de política son inmutables tras la creación en las escrituras de instancia Eloquent. `DocumentCleanupException::$committed` identifica la limpieza posterior a un cambio confirmado.
 - Las instancias persistidas de `PolicyAcceptance` rechazan cambios y eliminaciones. La lectura y la escritura de `recorded_at` usan UTC. Las decisiones no requieren cambios de esquema.
 - Usa `PublishVersion` y `EndPublication` para las transiciones. Las escrituras ordinarias de instancia se limitan a borradores. Las fechas de negocio usan UTC con precisión de segundos.
 

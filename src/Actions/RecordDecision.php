@@ -6,6 +6,9 @@ namespace Ahinest\LaravelPolicies\Actions;
 
 use Ahinest\LaravelPolicies\DTOs\DecisionContext;
 use Ahinest\LaravelPolicies\Enums\PolicyAcceptanceAction;
+use Ahinest\LaravelPolicies\Events\PolicyAcceptanceWithdrawn;
+use Ahinest\LaravelPolicies\Events\PolicyAccepted;
+use Ahinest\LaravelPolicies\Events\PolicyDeclined;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyAcceptance;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
@@ -79,7 +82,7 @@ final class RecordDecision
         PolicyAcceptanceAction $action,
         ?DecisionContext $context
     ): PolicyAcceptance {
-        return $this->lock->run($version, function (PolicyVersion $stored, Policy $policy) use ($subject, $action, $context) {
+        [$decision, $notification] = $this->lock->run($version, function (PolicyVersion $stored, Policy $policy) use ($subject, $action, $context) {
             $last = $this->decisions->latest($subject, $stored);
             $now = Carbon::now('UTC')->startOfSecond();
             if ($action !== PolicyAcceptanceAction::Withdrawn) {
@@ -90,7 +93,7 @@ final class RecordDecision
             }
 
             if ($last?->action === $action) {
-                return $last;
+                return [$last, null];
             }
 
             if ($action === PolicyAcceptanceAction::Withdrawn && $last?->action !== PolicyAcceptanceAction::Accepted) {
@@ -109,8 +112,15 @@ final class RecordDecision
                 throw new RuntimeException('No se pudo registrar la decisión.');
             }
 
-            return $event;
+            return [$event, match ($action) {
+                PolicyAcceptanceAction::Accepted => new PolicyAccepted($policy->id, $event),
+                PolicyAcceptanceAction::Declined => new PolicyDeclined($policy->id, $event),
+                PolicyAcceptanceAction::Withdrawn => new PolicyAcceptanceWithdrawn($policy->id, $event),
+            }];
         });
+        $notification?->dispatch();
+
+        return $decision;
     }
 
     /**

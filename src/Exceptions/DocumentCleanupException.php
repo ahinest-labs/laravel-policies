@@ -14,6 +14,8 @@ use Throwable;
  */
 final class DocumentCleanupException extends RuntimeException
 {
+    public readonly bool $committed;
+
     /**
      * Si la operación original falló, su excepción sigue disponible como causa.
      */
@@ -23,6 +25,7 @@ final class DocumentCleanupException extends RuntimeException
         public readonly Throwable $cleanupFailure,
         ?Throwable $operationFailure = null
     ) {
+        $this->committed = $operationFailure === null;
         parent::__construct(
             $operationFailure === null
                 ? 'Cambio confirmado. No se pudo retirar el documento anterior.'

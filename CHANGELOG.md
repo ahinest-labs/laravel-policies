@@ -6,6 +6,9 @@
 
 ### Added
 
+- `PoliciesContract`, `PoliciesManager` and the `Policies` facade provide a shared interface for the catalog, documents, publications and acceptance history.
+- Validated policy creation, updates, soft deletion, restoration and administrative queries. Existing versions, PDFs and decisions survive soft deletion.
+- Thirteen Laravel events report committed changes. `EventDispatchException` distinguishes a delivery failure from a failed write and preserves any simultaneous document cleanup failure.
 - `RecordDecision` records acceptance, refusal and withdrawal for a specific subject and version. Consecutive retries return the same entry. IP and User Agent storage are off by default.
 - `AcceptanceQueries` distinguishes explicit acceptance from fulfillment of a policy requirement and lists pending versions by language and filtered history.
 - Immediate and scheduled effective dates, explicit archiving and withdrawal, and current and historical version queries.
@@ -21,6 +24,7 @@
 
 ### Changed
 
+- Policy codes are immutable after creation on Eloquent instance writes. `DocumentCleanupException::$committed` identifies cleanup after a confirmed change.
 - Persisted `PolicyAcceptance` instances reject edits and deletion. `recorded_at` is read and written in UTC. No schema change is needed for decisions.
 - Use `PublishVersion` and `EndPublication` for transitions. Ordinary instance writes are restricted to drafts. Business dates use UTC at second precision.
 

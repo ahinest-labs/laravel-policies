@@ -147,8 +147,48 @@ El método interno `VersionQueries::currentForLocale()` aplica la misma selecci�
 
 `PolicyAcceptance::setKeysForSaveQuery()` impide actualizar o eliminar instancias persistidas, incluidas las operaciones silenciosas que pasan por ese método. Las inserciones directas omiten las reglas de la acción. SQL directo, operaciones masivas y otras vías que omitan el modelo pueden alterar el historial. Se conservan las claves foráneas restrictivas sin disparadores ni cambios de esquema. El registro de una decisión o su retirada no determina automáticamente sus efectos legales.
 
+## Integración pública
+
+`PoliciesServiceProvider::register()` vincula [PoliciesContract](../src/Contracts/PoliciesContract.php) como instancia compartida de `Services\PoliciesManager`. La inyección por constructor y `Facades\Policies` resuelven ese contrato. Las [firmas públicas](../README.es.md#firmas-públicas) conservan los tipos y los argumentos de las acciones y consultas. El integrador delega cada llamada sin abrir transacciones ni duplicar notificaciones.
+
+| Operaciones | Responsable |
+| --- | --- |
+| `createPolicy`, `updatePolicy`, `deletePolicy`, `restorePolicy`, `find`, `all` | `ManagePolicy` |
+| `createDraft`, `replaceDraft`, `deleteDraft` | `CreateDraft` y `ModifyDraft` |
+| `publish`, `archive`, `withdrawVersion` | `PublishVersion` y `EndPublication` |
+| `verifyDocument`, `readDocument` | `PdfStorage` |
+| `current`, `currentAll`, `scheduled`, `versions` | `VersionQueries` |
+| `accept`, `decline`, `withdrawAcceptance` | `RecordDecision` |
+| `latestDecision`, `hasAccepted`, `hasAcceptedCurrent`, `satisfiesRequirement`, `pending`, `acceptanceHistory` | `AcceptanceQueries` |
+
+El consumidor autoriza las operaciones y selecciona los datos de entrada. `readDocument(int $versionId)` abre un recurso interno sin comprobar permisos del usuario, vigencia ni integridad. El consumidor debe autorizar primero la versión exacta, verificarla cuando corresponda y cerrar el recurso. No se publica ninguna ruta ni URL.
+
+### Catálogo
+
+`ManagePolicy` admite `code` solo al crear, `name`, `description` y los tres indicadores booleanos del esquema. El código y el nombre son obligatorios al crear y se recortan en los extremos. La descripción admite `null` y hasta 65535 bytes UTF-8. Los indicadores exigen booleanos. Se rechazan claves ajenas, incluso identificadores y fechas. La consulta de unicidad incluye eliminadas y el índice único arbitra altas concurrentes. `Policy` protege el código también en escrituras de instancia que pasan por `setKeysForSaveQuery()`. El SQL directo y las operaciones masivas pueden eludir el control.
+
+`find` y `all` incluyen inactivas y admiten `withTrashed` para incluir eliminadas. Las escrituras requieren transacción propia. Actualizar, eliminar y restaurar releen con bloqueo de escritura la misma fila de política que bloquean los cambios de versión y las decisiones. Solo se aplican los atributos enviados. Para modificar una política eliminada hay que restaurarla primero.
+
+Desactivar o eliminar lógicamente excluye las versiones de las consultas de vigencia, programación y pendientes. No se admiten nuevas aceptaciones ni rechazos. Se mantienen los archivos, las fechas, el historial y la posibilidad de retirar una aceptación existente. Restaurar conserva `is_active`. Cuando la política vuelve a estar disponible, la vigencia y los requisitos se calculan con los datos actuales, incluso si una publicación programada entró en vigor durante la ausencia.
+
+### Eventos de dominio
+
+Los eventos de `Ahinest\LaravelPolicies\Events` contienen únicamente valores escalares de solo lectura. Las fechas usan ISO 8601 en UTC. Se omiten el sujeto, los metadatos personales y las rutas de archivos.
+
+| Clases | Propiedades |
+| --- | --- |
+| `PolicyCreated`, `PolicyUpdated`, `PolicyDeleted`, `PolicyRestored` | `policyId`, `code` |
+| `PolicyVersionCreated`, `PolicyVersionUpdated`, `PolicyVersionDeleted`, `PolicyVersionPublished`, `PolicyVersionArchived`, `PolicyVersionWithdrawn` | `policyId`, `versionId`, `locale`, `version`, `effectiveAt` |
+| `PolicyAccepted`, `PolicyDeclined`, `PolicyAcceptanceWithdrawn` | `policyId`, `versionId`, `acceptanceId`, `recordedAt` |
+
+Las acciones invocan el despachador nativo una vez al salir de la transacción confirmada. El registro idempotente devuelve la decisión anterior sin notificación. Actualizar sin cambios, eliminar una política ya eliminada o restaurar una que sigue disponible tampoco genera eventos. Las reversiones y validaciones fallidas no emiten éxito. La publicación futura se comunica al confirmar, sin evento adicional al llegar `effectiveAt`. Las operaciones directas de modelos no generan estos eventos de dominio.
+
+`CreateDraft` y `ModifyDraft` emiten fuera de `withUpload()` para que una excepción de entrega nunca inicie compensaciones. Al reemplazar o borrar se intenta primero limpiar el archivo antiguo. Si la limpieza falla después del commit, se intenta emitir igualmente y se propaga `DocumentCleanupException` con `committed` verdadero. El valor falso indica un fallo de compensación sin confirmación conocida. Ante un resultado incierto hay que conciliar disco y base de datos.
+
+Si el despachador o un listener síncrono lanza una excepción, `EventDispatchException` identifica el evento confirmado, encadena la causa y conserva en `cleanupFailure` la posible excepción de limpieza. Los efectos de listeners previos pueden persistir y los siguientes pueden no ejecutarse. No hay entrega duradera, reintento automático ni garantía de ejecución única de listeners. Un corte tras confirmar puede impedir la emisión. El consumidor gestiona la recuperación y cualquier listener en cola.
+
 ## Alcance aprobado para fases posteriores
 
-El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la fachada, los eventos públicos y la integración web y REST.
+El [plan de trabajo](ROADMAP.md) reserva para fases posteriores la integración web y REST.
 
 La aplicación consumidora conserva la responsabilidad sobre banners y bloqueo de cookies, interfaces de aceptación, restricciones de acceso, editores HTML, generación de textos legales y paneles administrativos completos.

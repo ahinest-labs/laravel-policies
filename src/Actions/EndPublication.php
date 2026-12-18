@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Actions;
 
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
+use Ahinest\LaravelPolicies\Events\PolicyVersionArchived;
+use Ahinest\LaravelPolicies\Events\PolicyVersionWithdrawn;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\VersionLock;
@@ -34,7 +36,10 @@ final class EndPublication
      */
     public function archive(PolicyVersion $version): PolicyVersion
     {
-        return $this->finish($version, PolicyVersionStatus::Archived);
+        $archived = $this->finish($version, PolicyVersionStatus::Archived);
+        (new PolicyVersionArchived($archived))->dispatch();
+
+        return $archived;
     }
 
     /**
@@ -42,7 +47,10 @@ final class EndPublication
      */
     public function withdraw(PolicyVersion $version): PolicyVersion
     {
-        return $this->finish($version, PolicyVersionStatus::Withdrawn);
+        $withdrawn = $this->finish($version, PolicyVersionStatus::Withdrawn);
+        (new PolicyVersionWithdrawn($withdrawn))->dispatch();
+
+        return $withdrawn;
     }
 
     /**

@@ -8,8 +8,10 @@
 | 2 | Aprobada | Modelos `Policy`, `PolicyVersion` y `PolicyAcceptance`, enumeraciones, migraciones y persistencia en SQLite y MariaDB. |
 | 3 | Aprobada | Validación básica, almacenamiento privado de PDF, lectura por streams, comprobación de integridad y gestión documental de borradores. |
 | 4 | Aprobada | Publicación inmediata o anticipada, vigencia dinámica, historial, archivo, retirada y protección de versiones publicadas en Eloquent y las acciones. |
-| 5 | Implementada localmente | Aceptación, rechazo y retirada por sujeto y versión, historial acumulativo protegido en instancias Eloquent, privacidad opcional y consultas de requisitos y pendientes por idioma. |
-| 6 | Pendiente | Servicios, fachada, eventos, contratos, rutas web y endpoints de la API REST. |
+| 5 | Aprobada | Aceptación, rechazo y retirada por sujeto y versión, historial acumulativo protegido en instancias Eloquent, privacidad opcional y consultas de requisitos y pendientes por idioma. |
+| 5.1 | Aprobada | Aislamiento exacto de tipos e identificadores de sujetos polimórficos. |
+| 6.1 | Implementada localmente | Gestión de políticas, contrato, servicio integrador, fachada y eventos tras la confirmación. |
+| 6 (resto) | Pendiente | Integración web y endpoints de la API REST. |
 | 7 | Pendiente | Seguridad, ampliación de pruebas y verificación de compatibilidad. |
 | 8 | Pendiente | Documentación final y publicación de v1.0.0. |
 

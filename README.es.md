@@ -91,9 +91,19 @@ __('policies::messages.title', [], 'es'); // 'Políticas legales'
 Usa una sesión UTC en MariaDB (`+00:00`). Las fechas de publicación, vigencia y finalización se normalizan a UTC con precisión de segundos. Laravel puede usar otra zona horaria. Después de migrar, crea una política con un código de tu elección.
 
 ```php
-use Ahinest\LaravelPolicies\Models\Policy;
+use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
+use Ahinest\LaravelPolicies\Facades\Policies;
 
-$policy = Policy::create(['code' => 'site-terms', 'name' => 'Site terms']);
+final class Catalog
+{
+    public function __construct(public readonly PoliciesContract $policies)
+    {
+    }
+}
+
+$api = app(Catalog::class)->policies;
+$policy = $api->createPolicy(['code' => 'site-terms', 'name' => 'Site terms']);
+Policies::find('site-terms')->is($policy); // true
 $policy->versions()->count(); // 0
 ```
 
@@ -102,6 +112,51 @@ $policy->versions()->count(); // 0
 - `PolicyAcceptance` conserva acciones repetidas mediante `PolicyAcceptanceAction`. Su relación `acceptable()` admite identificadores numéricos, UUID y ULID. El modelo del sujeto define su tipo de clave. Los metadatos JSON se recuperan como un arreglo.
 
 Las claves foráneas impiden eliminar físicamente políticas con versiones y versiones con decisiones.
+
+### Contrato y fachada
+
+El proveedor registra `PoliciesManager` como instancia compartida de `PoliciesContract`. Inyecta el contrato en clases que Laravel resuelva o importa la fachada `Ahinest\LaravelPolicies\Facades\Policies`. Ambos accesos delegan en las mismas acciones. La aplicación autoriza cada operación, incluidas las consultas administrativas y la lectura de archivos.
+
+`createPolicy()` exige `code` (1–100 caracteres) y `name` (1–255), sin espacios exteriores. Admite `description` (texto UTF-8 de hasta 65535 bytes o `null`) y los booleanos estrictos `is_active`, `requires_acceptance` y `requires_reacceptance`. Sus valores iniciales son `true`, `false` y `false`. `updatePolicy()` admite cambios parciales excepto `code`. Los atributos desconocidos, los tipos inválidos y los códigos ya reservados producen `InvalidArgumentException`. El índice único también protege frente a altas concurrentes, que pueden producir un error de base de datos.
+
+`find()` y `all()` incluyen políticas inactivas. Usa `withTrashed: true` para incluir las eliminadas. Desactivar o eliminar lógicamente oculta la vigencia y deja sin pendientes a la política. Se conservan versiones, PDF y decisiones. Restaurar conserva la activación previa. Al volver a estar disponible, la política se evalúa con las fechas, los indicadores y el historial actuales. No se ofrece borrado físico de políticas.
+
+### Firmas públicas
+
+Los siguientes métodos están disponibles en el contrato y en la fachada. `Model` es un sujeto Eloquent persistido. `readDocument()` devuelve un recurso de lectura interno de PHP que debes cerrar. La llamada no autoriza el acceso público. Comprueba los permisos antes de abrir o entregar el contenido.
+
+```text
+createPolicy(array $attributes): Policy
+updatePolicy(Policy $policy, array $attributes): Policy
+deletePolicy(Policy $policy): void
+restorePolicy(Policy $policy): Policy
+find(string $code, bool $withTrashed = false): ?Policy
+all(bool $withTrashed = false): Collection<int, Policy>
+
+createDraft(int $policyId, string $title, string $version, string $locale, UploadedFile $file): PolicyVersion
+replaceDraft(PolicyVersion $version, UploadedFile $file): PolicyVersion
+deleteDraft(PolicyVersion $version): void
+publish(PolicyVersion $version, ?DateTimeInterface $effectiveAt = null): PolicyVersion
+archive(PolicyVersion $version): PolicyVersion
+withdrawVersion(PolicyVersion $version): PolicyVersion
+verifyDocument(int $versionId): bool
+readDocument(int $versionId): mixed
+
+current(string $code, string $locale, ?DateTimeInterface $at = null): ?PolicyVersion
+currentAll(?DateTimeInterface $at = null): Collection<int, PolicyVersion>
+scheduled(?string $code = null, ?string $locale = null): Collection<int, PolicyVersion>
+versions(string $code, ?string $locale = null): Collection<int, PolicyVersion>
+
+accept(Model $subject, PolicyVersion $version, ?DecisionContext $context = null): PolicyAcceptance
+decline(Model $subject, PolicyVersion $version, ?DecisionContext $context = null): PolicyAcceptance
+withdrawAcceptance(Model $subject, PolicyVersion $version, ?DecisionContext $context = null): PolicyAcceptance
+latestDecision(Model $subject, PolicyVersion $version): ?PolicyAcceptance
+hasAccepted(Model $subject, PolicyVersion $version): bool
+hasAcceptedCurrent(Model $subject, string $code, string $locale): bool
+satisfiesRequirement(Model $subject, string $code, string $locale): bool
+pending(Model $subject, string $locale): Collection<int, PolicyVersion>
+acceptanceHistory(Model $subject, ?Policy $policy = null, ?PolicyVersion $version = null, ?PolicyAcceptanceAction $action = null): Collection<int, PolicyAcceptance>
+```
 
 ### Documentos en borrador
 
@@ -205,6 +260,22 @@ Sin versión vigente, incluso si la política está inactiva o eliminada, `hasAc
 `DecisionContext` recibe opcionalmente `ipAddress` (IPv4 o IPv6 válida), `userAgent` (UTF-8 de hasta 1024 bytes) y `metadata` (arreglo de hasta 8192 bytes de JSON). `policies.record_ip` (`POLICIES_RECORD_IP`) y `policies.record_user_agent` (`POLICIES_RECORD_USER_AGENT`) valen `false` por defecto. Activa cada opción con `true` solo si necesitas conservar ese dato. No se lee la petición HTTP. Los metadatos se guardan independientemente de ambas opciones. Selecciona solo campos necesarios y restringe el acceso al historial.
 
 Las instancias persistidas de `PolicyAcceptance` impiden cambios y eliminaciones. Las inserciones directas omiten las reglas de registro. El SQL directo, las operaciones masivas y otras vías que omitan las protecciones del modelo pueden alterar el historial.
+
+## Eventos de Laravel
+
+Registra listeners por clase mediante `Illuminate\Support\Facades\Event::listen()`. Los eventos pertenecen a `Ahinest\LaravelPolicies\Events` y contienen valores de solo lectura. Las fechas son cadenas ISO 8601 en UTC. `effectiveAt` es `null` en borradores. Los eventos de decisiones omiten la identidad del sujeto y su contexto.
+
+| Eventos | Propiedades |
+| --- | --- |
+| `PolicyCreated`, `PolicyUpdated`, `PolicyDeleted`, `PolicyRestored` | `policyId`, `code` |
+| `PolicyVersionCreated`, `PolicyVersionUpdated`, `PolicyVersionDeleted`, `PolicyVersionPublished`, `PolicyVersionArchived`, `PolicyVersionWithdrawn` | `policyId`, `versionId`, `locale`, `version`, `effectiveAt` |
+| `PolicyAccepted`, `PolicyDeclined`, `PolicyAcceptanceWithdrawn` | `policyId`, `versionId`, `acceptanceId`, `recordedAt` |
+
+Las acciones abren su propia transacción. Invócalas fuera de transacciones externas. Emiten una vez tras confirmar el cambio, también al llamarlas directamente. Una reversión, un rechazo de la operación o un reintento sin cambios no emiten eventos de éxito. `PolicyDeclined` representa un rechazo registrado. Una publicación programada se notifica al publicarla. No hay un evento automático al entrar en vigor. Las escrituras directas por Eloquent o SQL omiten estos eventos del paquete.
+
+La entrega es síncrona y no tiene garantía de entrega duradera. Un corte entre la confirmación y la emisión puede perder la notificación. Si falla un listener, `Ahinest\LaravelPolicies\Exceptions\EventDispatchException` conserva `event` y la causa en `getPrevious()`. El cambio está confirmado y otros listeners pueden haber actuado. Concilia los efectos antes de reintentar.
+
+`DocumentCleanupException::$committed` vale `true` si falló la limpieza del PDF anterior tras confirmar el reemplazo o borrado. El evento se intenta entregar igualmente. Si también falla la entrega, `EventDispatchException::$cleanupFailure` contiene la excepción de limpieza. Con `committed` en `false` falló una compensación sin confirmación conocida. No hay evento de éxito. Revisa la base de datos y el disco antes de retirar archivos.
 
 ## Pruebas
 

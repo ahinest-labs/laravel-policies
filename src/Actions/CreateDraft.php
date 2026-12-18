@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Actions;
 
 use Ahinest\LaravelPolicies\Enums\PolicyVersionStatus;
+use Ahinest\LaravelPolicies\Events\PolicyVersionCreated;
 use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\DocumentPath;
@@ -70,6 +71,9 @@ final class CreateDraft
             });
         };
 
-        return $this->storage->withUpload($policyId, $locale, $file, $persist);
+        $draft = $this->storage->withUpload($policyId, $locale, $file, $persist);
+        (new PolicyVersionCreated($draft))->dispatch();
+
+        return $draft;
     }
 }
