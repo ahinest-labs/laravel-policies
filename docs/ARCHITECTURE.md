@@ -12,9 +12,9 @@ La clave `policies::messages.title` está disponible en español e inglés con e
 
 ## Validación de compatibilidad
 
-La [matriz de CI](../.github/workflows/tests.yml) resuelve las dependencias de cada fila por separado. Las siete combinaciones locales ejecutaron la suite de integración completa con SQLite. La resolución de dependencias para otro intérprete no acredita la ejecución de la suite.
+Las fases técnicas 0 a 7.3 están aprobadas. El [workflow definitivo de GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) completó satisfactoriamente las 14 combinaciones de SQLite, el trabajo de MariaDB 10.11 y la comprobación de estilo. La [matriz](../.github/workflows/tests.yml) resuelve cada fila por separado. Las versiones exactas de Laravel, Testbench y PHPUnit de la tabla corresponden a las siete ejecuciones locales. La publicación de v1.0.0 sigue pendiente.
 
-| Laravel | PHP configurado en CI | PHP ejecutado localmente | Testbench | PHPUnit |
+| Laravel local | PHP validado en CI | PHP ejecutado localmente | Testbench | PHPUnit |
 | --- | --- | --- | --- | --- |
 | 10.50.5 | 8.1, 8.2, 8.3 | 8.2.28, 8.3.37 | 8.41.1 | 10.5.67 |
 | 11.57.2 | 8.2, 8.3, 8.4 | 8.2.28, 8.3.37 | 9.20.1 | 11.5.58 |

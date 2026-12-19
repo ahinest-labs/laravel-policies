@@ -1,6 +1,16 @@
 {
     "name": "ahinest/laravel-policies",
-    "description": "Laravel package infrastructure for managing legal policies.",
+    "description": "Manage multilingual legal policies in Laravel, publish versioned PDFs and track acceptance, refusal and withdrawal.",
+    "keywords": [
+        "laravel",
+        "legal policies",
+        "terms of service",
+        "privacy policy",
+        "pdf",
+        "versioning",
+        "acceptance",
+        "consent"
+    ],
     "type": "library",
     "license": "MIT",
     "homepage": "https://github.com/ahinest-labs/laravel-policies",

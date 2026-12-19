@@ -19,7 +19,9 @@ Este ejemplo dentro de `api` utiliza la sesión de la aplicación. Cada lista de
 'admin' => ['enabled' => true, 'middleware' => ['web', 'auth:web']],
 ```
 
-Para clientes con tokens utiliza el guard y middleware existentes de la aplicación. Ambos grupos privados exigen un modelo Eloquent `Authenticatable` persistido, resuelto por la solicitud, incluso con middleware vacío. La aplicación define los Gates de la tabla. Cada uno recibe el sujeto autenticado y opcionalmente la solicitud actual. Una capacidad ausente o denegada devuelve 403. El paquete no instala roles, permisos ni guards. Por ejemplo, una aplicación con una propiedad booleana `can_read_policies` puede autorizar la consulta administrativa del catálogo en su proveedor.
+Para clientes con tokens utiliza el guard y middleware existentes de la aplicación. Ambos grupos privados exigen un modelo Eloquent `Authenticatable` persistido, resuelto por la solicitud, incluso con middleware vacío. La aplicación define los Gates de la tabla. El paquete pasa a cada Gate el sujeto autenticado y la solicitud actual. La función puede omitir el segundo parámetro. Una capacidad ausente o denegada devuelve 403. El paquete no instala roles, permisos ni guards. Por ejemplo, una aplicación con una propiedad booleana `can_read_policies` puede autorizar la consulta administrativa del catálogo en su proveedor.
+
+Las rutas `me/*` usan exclusivamente el sujeto autenticado. Las consultas de decisiones comparan byte por byte tanto el tipo polimórfico como el identificador. Los filtros de historial solo acotan las decisiones de ese sujeto.
 
 ```php
 use Illuminate\Support\Facades\Gate;
@@ -37,11 +39,11 @@ Añade cada ruta a `/api/policies`. La primera fila usa solo el prefijo. Antepon
 | --- | --- | --- | --- |
 | `GET /` | `index` | `locale?` • Catálogo vigente | Público |
 | `GET {code}/{locale}` | `show` | Versión vigente o 404 | Público |
-| `GET versions/{id}/pdf` | `pdf` | PDF integrado si está habilitado | Público |
-| `GET versions/{id}/download` | `download` | PDF adjunto | Público |
+| `GET versions/{id}/pdf` | `pdf` | PDF de la versión vigente si `web.inline_pdf` está activo | Público |
+| `GET versions/{id}/download` | `download` | PDF adjunto de la versión vigente | Público |
 | `GET me/pending` | `me.pending` | `locale` • Versiones pendientes | Sujeto |
 | `GET me/history` | `me.history` | `policy_id?`, `version_id?`, `action?`, `page?`, `per_page?` | Sujeto |
-| `GET me/versions/{id}` | `me.versions.show` | Última decisión propia o `null` | Sujeto |
+| `GET me/versions/{id}` | `me.versions.show` | Última decisión propia o `null` (vigente sin decisión) o 404 | Sujeto |
 | `POST me/versions/{id}/accept` | `me.versions.accept` | `metadata?` • Aceptar | Sujeto |
 | `POST me/versions/{id}/decline` | `me.versions.decline` | `metadata?` • Rechazar | Sujeto |
 | `POST me/versions/{id}/withdraw` | `me.versions.withdraw` | `metadata?` • Retirar aceptación | Sujeto |
@@ -64,12 +66,12 @@ Añade cada ruta a `/api/policies`. La primera fila usa solo el prefijo. Antepon
 
 ## Referencia de campos
 
-- `{id}` es el identificador numérico positivo de política o versión que indica la ruta. Usa la versión concreta presentada al sujeto. Aceptar o rechazar una versión que perdió vigencia devuelve 409. Es posible retirar una aceptación histórica. Repetir una decisión idéntica devuelve la entrada existente según las reglas del dominio. Si no hay decisión propia, la consulta individual devuelve `null` para versiones vigentes y 404 para las demás.
+- `{id}` es el identificador positivo de política o versión indicado en la ruta (de 1 a 19 dígitos decimales, sin ceros iniciales y dentro del rango entero de PHP). Usa la versión concreta presentada al sujeto. Aceptar o rechazar una versión que perdió vigencia devuelve 409. Es posible retirar una aceptación histórica. Repetir una decisión idéntica devuelve la entrada existente según las reglas del dominio. Si no hay decisión propia, la consulta individual devuelve `null` para versiones vigentes y 404 para las demás.
 - En `me/versions/{id}`, la consulta y las tres decisiones devuelven el mismo 404 para un ID inexistente, un borrador, una publicación futura o una programación cancelada antes de entrar en vigor si el sujeto no tiene historial propio. Una publicación que alcanzó su fecha de vigencia y luego fue sustituida o retirada conserva el 409 al aceptar o rechazar. La retirada exige una aceptación propia y conserva la idempotencia.
 - Para `{code}`, usa `PolicyCode::segment()`. Conserva letras ASCII, dígitos, guiones y guiones bajos. Los demás códigos se representan con `~` seguido de los bytes UTF-8 en hexadecimal minúsculo. El JSON contiene el código original. Los idiomas como `es`, `en-US` o `zh_Hant` se normalizan sin sustituciones.
 - `page` comienza en 1 (1–1.000.000) y `per_page` en 20 (1–100). El historial comienza por las decisiones más recientes. Filtra por `accepted`, `declined` o `withdrawn`. El estado de versión admite `draft`, `published`, `archived` o `withdrawn`. Los indicadores de consulta de políticas admiten 0 o 1. Por defecto el listado omite las políticas borradas.
-- La creación requiere `code` único e inmutable (100 caracteres) y `name` (255). Se pueden editar `name`, `description` con valor nulo permitido (65.535 bytes UTF-8) y los booleanos JSON `is_active`, `requires_acceptance`, `requires_reacceptance`. El borrado conserva la reserva del código.
-- Envía el PDF como `file` con `multipart/form-data`. Crear un borrador exige también `title` (255 caracteres), `version` (50 caracteres) y `locale`. Solo se reemplazan o eliminan borradores. La publicación tiene vigencia inmediata salvo que se indique fecha ISO con segundos y zona, por ejemplo `2027-06-01T10:00:00Z`. La vigencia no puede preceder a la publicación. Solo se puede archivar una publicación no vigente.
+- La creación requiere `code` único e inmutable (1–100 caracteres) y `name` (1–255). Se pueden editar `name`, `description` con valor nulo permitido (hasta 65.535 bytes UTF-8) y los booleanos JSON `is_active`, `requires_acceptance`, `requires_reacceptance`. El borrado conserva la reserva del código.
+- Envía el PDF como `file` con `multipart/form-data`. Crear un borrador exige también `title` (1–255 caracteres), `version` (1–50 caracteres) y `locale`. Solo se reemplazan o eliminan borradores. La publicación tiene vigencia inmediata salvo que se indique fecha ISO con segundos y zona, por ejemplo `2027-06-01T10:00:00Z`. La vigencia no puede preceder a la publicación. Solo se puede archivar una publicación no vigente.
 - `metadata` admite un arreglo u objeto JSON o un valor nulo, hasta 8192 bytes tras la serialización de Eloquent. Minimiza los datos y trata su contenido como entrada sin verificar. No envíes `acceptable_type`, `acceptable_id`, `user_id`, `recorded_at`, `ip_address` ni `user_agent`, tampoco dentro de metadatos. El servidor asigna la hora. La API solo obtiene la IP y el User Agent (hasta 1024 bytes UTF-8) si se habilitan `record_ip` y `record_user_agent` respectivamente. Ambos están desactivados por defecto.
 
 ## Integración con una SPA
@@ -106,7 +108,9 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" -F 'file=@terms.pdf' \
 
 Conserva el ID presentado hasta que el usuario decida. Ante un 409 actualiza el catálogo y vuelve a presentar el documento antes de enviar otra decisión. Incluye las credenciales de la aplicación y la cabecera CSRF requerida para sesiones. Evita tokens en las URL. Usa los enlaces PDF recibidos. Para enlaces protegidos mediante tokens solicita el PDF con la cabecera de autorización. Desactivar el visor devuelve 404 y un enlace `pdf` nulo. Se mantiene la descarga. Si se desactiva el grupo público, ambos enlaces de pendientes son nulos.
 
-Las consultas, actualizaciones, transiciones y decisiones devuelven 200 con un valor `data`. La creación devuelve 201. La eliminación devuelve 204 sin cuerpo. Ejemplo de historial paginado.
+Las rutas PDF devuelven `application/pdf`, sin envoltorio JSON. Las rutas públicas exigen el ID vigente para la política y el idioma. Un ID anterior devuelve 404. La descarga administrativa admite cualquier estado con el Gate correspondiente. Si falla la preparación de la copia verificada, la API devuelve 503.
+
+Las consultas JSON, actualizaciones, transiciones y decisiones devuelven 200 con `data`. La creación de políticas y borradores devuelve 201. La eliminación devuelve 204 sin cuerpo, salvo las advertencias tras la confirmación descritas más abajo. Ejemplo de historial paginado.
 
 ```json
 {
@@ -144,7 +148,7 @@ En rutas reconocidas, los errores incluyen `error.code` estable y `error.message
 | --- | --- | --- |
 | 401 | `unauthenticated` | Falta un sujeto autenticado persistido |
 | 403 | `forbidden` | Capacidad ausente o denegada |
-| 404 | `not_found` | Recurso inexistente o no disponible públicamente |
+| 404 | `not_found` | Recurso inexistente o no disponible para esta ruta o sujeto |
 | 409 | `conflict` | Vigencia, estado o concurrencia |
 | 422 | `invalid_input` | Entrada inválida o código reservado |
 | 429 | `rate_limited` | Límite de solicitudes |

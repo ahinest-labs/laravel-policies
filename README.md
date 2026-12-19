@@ -4,23 +4,32 @@
 [![Laravel 11.x](https://img.shields.io/badge/Laravel-11.x-red.svg)](https://laravel.com/docs/11.x)
 [![Laravel 12.x](https://img.shields.io/badge/Laravel-12.x-red.svg)](https://laravel.com/docs/12.x)
 [![Laravel 13.x](https://img.shields.io/badge/Laravel-13.x-red.svg)](https://laravel.com/docs/13.x)
+[![PHP ^8.1](https://img.shields.io/badge/PHP-%5E8.1-777BB4.svg)](https://github.com/ahinest-labs/laravel-policies/blob/main/composer.json)
 
-## User guide
+[![GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml)
+[![Latest stable version](https://img.shields.io/packagist/v/ahinest/laravel-policies.svg)](https://packagist.org/packages/ahinest/laravel-policies)
+[![Total downloads](https://img.shields.io/packagist/dt/ahinest/laravel-policies.svg)](https://packagist.org/packages/ahinest/laravel-policies)
+[![MIT license](https://img.shields.io/github/license/ahinest-labs/laravel-policies.svg)](https://github.com/ahinest-labs/laravel-policies/blob/main/LICENSE)
 
 [![English](https://img.shields.io/badge/lang-en-red.svg)](README.md)
 [![Español](https://img.shields.io/badge/lang-es-yellow.svg)](README.es.md)
 
-Laravel Policies provides Eloquent models and migrations for legal policies, document versions and a history of decisions by subject. It includes provider discovery, publishable configuration and translations. Version 1.0.0 has not been released.
+Use Laravel Policies to publish legal policies in multiple languages and record which PDF version each subject accepted or declined. The decision history remains available when someone withdraws acceptance or a document changes.
 
-The package stores private PDFs, manages drafts and supports immediate and scheduled publication, archiving, withdrawal and historical queries. It records acceptance, refusal and withdrawal and lists outstanding requirements by language. Public Blade pages list current documents and provide PDF viewing and download. The application remains responsible for consent screens, cookies and access control.
+## Features
+
+- Manage drafts in private storage, verify integrity with SHA-256 and publish immediately or with a future effective date.
+- Find the current version by language and list outstanding acceptance requirements. Archive or withdraw publications while retaining their history.
+- Present documents through customizable Blade views with browser viewing and downloads.
+- Use the contract, facade and domain events or enable selected groups of the [REST API](API.md).
 
 > **Before deployment** review the public routes. Current documents are publicly readable by default. Set `POLICIES_WEB_ENABLED=false` to disable these routes and rebuild any configuration and route caches.
 
 ## Requirements and compatibility
 
-PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contracts`, `database`, `filesystem`, `http` and `support`. Use PDO SQLite with foreign keys enabled or PDO MySQL for MariaDB with InnoDB. The table distinguishes full local SQLite suite runs from the 14 combinations configured in CI. See [Testing](#testing) for results.
+PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contracts`, `database`, `filesystem`, `http` and `support`. Use PDO SQLite with foreign keys enabled or PDO MySQL for MariaDB with InnoDB. The table distinguishes full local SQLite suite runs from the 14 combinations validated in GitHub Actions. See [Testing](#testing) for results.
 
-| Laravel | Minimum PHP | PHP tested locally | PHP configured in CI |
+| Local Laravel version | Minimum PHP | PHP tested locally | PHP verified in CI |
 | --- | --- | --- | --- |
 | 10.50.5 | 8.1 | 8.2.28, 8.3.37 | 8.1–8.3 |
 | 11.57.2 | 8.2 | 8.2.28, 8.3.37 | 8.2–8.4 |
@@ -29,28 +38,15 @@ PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contr
 
 > **Security warning.** [Laravel security support](https://laravel.com/docs/13.x/releases#support-policy) ended on February 4, 2025 for Laravel 10 and March 12, 2026 for Laravel 11. Tests establish functional compatibility. Composer blocks normal resolution of these versions due to known vulnerabilities. Advisory ID exceptions are limited to isolated CI. Keep them out of your application.
 
-## Local installation
-
-In a Laravel 13 application with PHP 8.3, add this entry to the root `repositories` array in `composer.json`. Adjust the relative path. The alias identifies the local copy.
-
-```json
-{
-    "type": "path",
-    "url": "../laravel-policies",
-    "options": {
-        "symlink": false,
-        "versions": { "ahinest/laravel-policies": "dev-main" }
-    }
-}
-```
+## Installation
 
 ```bash
-composer require ahinest/laravel-policies:dev-main
+composer require ahinest/laravel-policies
 ```
 
 Laravel discovers `Ahinest\LaravelPolicies\Providers\PoliciesServiceProvider` automatically. If discovery is disabled, register this class in `bootstrap/providers.php` (Laravel 11–13) or the `providers` array in `config/app.php` (Laravel 10).
 
-The provider registers migrations automatically. Run the following command on the intended database, including on upgrade. The new migration adds nullable `ended_at` to `policy_versions` for archive and withdrawal times. Rolling it back loses those dates. Rolling back all migrations removes the tables and their data.
+The provider registers the migrations automatically. Select the application database before running them. Rolling back all package migrations removes the package tables and their data.
 
 ```bash
 php artisan migrate
@@ -142,15 +138,13 @@ Use a UTC session for MariaDB (`+00:00`). Publication, effective and end dates a
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
 use Ahinest\LaravelPolicies\Facades\Policies;
 
-final class Catalog
-{
-    public function __construct(public readonly PoliciesContract $policies)
-    {
-    }
-}
+$api = app(PoliciesContract::class);
+$policy = $api->createPolicy([
+    'code' => 'site-terms',
+    'name' => 'Site terms',
+    'requires_acceptance' => true,
+]);
 
-$api = app(Catalog::class)->policies;
-$policy = $api->createPolicy(['code' => 'site-terms', 'name' => 'Site terms']);
 Policies::find('site-terms')->is($policy); // true
 $policy->versions()->count(); // 0
 ```
@@ -171,7 +165,7 @@ The provider registers `PoliciesManager` as the shared implementation of `Polici
 
 ### Public signatures
 
-The following methods are available on the contract and facade. `Model` is a persisted Eloquent subject. `readDocument()` returns an internal PHP stream resource that you must close. Calling it does not authorize public access. Check permissions before opening or exposing the content.
+All 27 methods are available on the contract and facade. `Model` is a persisted Eloquent subject. The contract declares `mixed` for `readDocument()`. Its PHPDoc and the facade specify that the return value is a stream resource (`resource`) that you must close. Check permissions before opening the stream or exposing the content.
 
 ```text
 createPolicy(array $attributes): Policy
@@ -211,14 +205,10 @@ acceptanceHistory(Model $subject, ?Policy $policy = null, ?PolicyVersion $versio
 Use the active policy above and an authorized `Illuminate\Http\UploadedFile` in `$upload`. Call the actions outside any existing database transaction. The example reads the first five bytes after checking integrity.
 
 ```php
-use Ahinest\LaravelPolicies\Actions\CreateDraft;
-use Ahinest\LaravelPolicies\Services\PdfStorage;
+$draft = $api->createDraft($policy->id, 'Site terms', '1.0', 'en', $upload);
 
-$draft = app(CreateDraft::class)->execute($policy->id, 'Site terms', '1.0', 'en', $upload);
-$documents = app(PdfStorage::class);
-
-if ($documents->verify($draft->id)) {
-    $stream = $documents->readStream($draft->id);
+if ($api->verifyDocument($draft->id)) {
+    $stream = $api->readDocument($draft->id);
     try {
         $header = fread($stream, 5); // %PDF-
     } finally {
@@ -229,9 +219,9 @@ if ($documents->verify($draft->id)) {
 
 Each upload checks readability, real size (1 KB = 1024 bytes), content MIME, PDF header, cross-reference offset and end marker. This basic check cannot detect all malformed or malicious PDFs. The application is responsible for any additional scanning. The generated path uses a UUID and a normalized locale such as `es-mx` for `ES_MX`.
 
-On `PdfStorage`, `exists($id)` checks the original disk. `verify($id)` compares byte count and SHA-256 by stream and returns false for missing or altered files. `readStream($id)` opens a separate stream without verifying it. Close it after use. Storage errors can raise exceptions.
+`verifyDocument($versionId)` checks size and SHA-256 on the original disk. It returns `false` for missing or altered files. `readDocument($versionId)` opens a separate stream without verifying it. Close it after use. Use the PDF routes to deliver verified bytes.
 
-Resolve `Ahinest\LaravelPolicies\Actions\ModifyDraft` from the container. `replace($draft, $upload)` returns the updated version. Use that instance for subsequent changes. `delete($draft)` removes the row and attempts to remove the file. Both operations require a current draft with no publication date or acceptance history. Direct model writes bypass these checks.
+`replaceDraft($draft, $upload)` returns the updated version. Use that instance for subsequent changes. `deleteDraft($draft)` removes the row and attempts to remove the file. Both operations require a current draft with no publication date or decision history.
 
 Storage and database changes are not atomic. The package attempts to discard a new file if persistence fails, and removes the old one only after commit. If `DocumentCleanupException` occurs, inspect the saved version and reconcile unreferenced files before retrying.
 
@@ -240,26 +230,21 @@ Storage and database changes are not atomic. The package attempts to discard a n
 After authorizing the operation, use the draft created above. The policy must be active and not soft deleted. Publication checks the file and SHA-256 under a database lock. Run these actions outside an existing transaction.
 
 ```php
-use Ahinest\LaravelPolicies\Actions\PublishVersion;
-use Ahinest\LaravelPolicies\Services\VersionQueries;
-
-$publish = app(PublishVersion::class);
-$versions = app(VersionQueries::class);
-$published = $publish->execute($draft);
-$current = $versions->current('site-terms', 'en');
-$history = $versions->history('site-terms', 'en');
+$published = Policies::publish($draft);
+$current = $api->current('site-terms', 'en');
+$history = $api->versions('site-terms', 'en');
 ```
 
-The example publishes immediately. For a different draft, pass a future `DateTimeInterface` as the second argument to `execute()`. The version becomes `published` immediately and takes effect at `effective_at`. Earlier dates and duplicate effective seconds for the same policy and locale are rejected. No scheduler is required.
+The example publishes immediately. For a different draft, pass a future `DateTimeInterface` as the second argument to `publish()`. The version becomes `published` immediately and takes effect at `effective_at`. Earlier dates and duplicate effective seconds for the same policy and locale are rejected. No scheduler is required.
 
-| `VersionQueries` | Result |
+| Contract query | Result |
 | --- | --- |
 | `current($code, $locale, $at = null)` | Effective version or `null` at the given instant, defaulting to now. |
 | `currentAll($at = null)` | At most one effective version per policy and locale. |
 | `scheduled($code = null, $locale = null)` | Upcoming published versions, earliest first. |
-| `history($code, $locale = null)` | All publications, newest first, including terminal states and inactive or deleted policies. Restrict this administrative query. |
+| `versions($code, $locale = null)` | All publications, newest first, including terminal states and inactive or deleted policies. Restrict this administrative query. |
 
-Resolve `Ahinest\LaravelPolicies\Actions\EndPublication` from the container. `archive($version)` requires a published version that is not currently effective. `withdraw($version)` can also end an effective version. Both preserve the PDF, original dates and existing decisions. `archived` and `withdrawn` are final. No automatic archiving occurs.
+`archive($version)` requires a published version that is not currently effective. `withdrawVersion($version)` can also end an effective version. Both preserve the PDF, original dates and existing decisions. `archived` and `withdrawn` are final. No automatic archiving occurs.
 
 The most recent effective date wins, regardless of version labels. A cancellation before entry preserves the previous version. Ending a version at or after entry leaves a gap until the next effective date. Reference queries use the current policy visibility and return the stored status. They cannot reconstruct past policy activation or missing historical end dates.
 
@@ -267,38 +252,34 @@ Use the actions for all transitions. Eloquent instance checks block edits and de
 
 ### Decisions and acceptance requirements
 
-`AcceptanceQueries` and `RecordDecision` match both the morph type and the subject ID byte for byte. Differences in case or accents identify separate subjects even when the history table uses a case-insensitive or accent-insensitive collation. The application must be able to distinguish the keys in its own subject table. No migration or key conversion is required.
+Decision queries and writes match both the morph type and the subject ID byte for byte. Differences in case or accents identify separate subjects even when the history table uses a case-insensitive or accent-insensitive collation. The application must be able to distinguish the keys in its own subject table. No migration or key conversion is required.
 
 The application must authorize each operation, identify the subject using a persisted Eloquent model (`$subject`) and retain the exact version shown to them (`$published` from the previous example). Use trusted data. Keep numeric IDs, UUIDs or ULIDs and Eloquent morph map aliases stable. Run the actions outside an existing transaction.
 
 ```php
-use Ahinest\LaravelPolicies\Actions\RecordDecision;
 use Ahinest\LaravelPolicies\DTOs\DecisionContext;
-use Ahinest\LaravelPolicies\Services\AcceptanceQueries;
 
-$record = app(RecordDecision::class);
-$queries = app(AcceptanceQueries::class);
 $context = new DecisionContext(metadata: ['source' => 'portal']);
-$decision = $record->accept($subject, $published, $context);
+$decision = $api->accept($subject, $published, $context);
 
-$accepted = $queries->hasAcceptedCurrent($subject, 'site-terms', 'en');
-$pending = $queries->pending($subject, 'en');
+$accepted = $api->hasAcceptedCurrent($subject, 'site-terms', 'en');
+$pending = $api->pending($subject, 'en');
 ```
 
 If the version is still current, `$accepted` is `true` and `$pending` excludes that version. Acceptance can be voluntary. Recording acceptance or withdrawal does not automatically determine its legal effects.
 
-`RecordDecision` returns a `PolicyAcceptance` entry. All three methods take `($subject, $version, $context = null)`. `accept()` and `decline()` check the effective version after locking the policy and version on the write connection. If it changed, they throw `LogicException`. Present the current document before requesting another decision. `withdraw()` withdraws an existing acceptance of the specified version, including a historical version.
+`accept()`, `decline()` and `withdrawAcceptance()` return a `PolicyAcceptance` entry and take `($subject, $version, $context = null)`. `accept()` and `decline()` check the effective version after locking the policy and version on the write connection. If it changed, they throw `LogicException`. Present the current document before requesting another decision. `withdrawAcceptance()` withdraws an existing acceptance of the specified version, including a historical version.
 
 Repeating the last action for the same subject and version returns the original row with its original context. Acceptance and refusal retries still require a current version. A different action appends an entry using server time in UTC. InnoDB serializes changes per policy. After a lock error, check the state again before retrying.
 
-| `AcceptanceQueries` method | Result |
+| Contract query | Result |
 | --- | --- |
-| `latest($subject, $version)` | Latest decision on that version or `null`. |
+| `latestDecision($subject, $version)` | Latest decision on that version or `null`. |
 | `hasAccepted($subject, $version)` | The last action on that version is `accepted`. |
 | `hasAcceptedCurrent($subject, $code, $locale)` | Explicit acceptance of the current version. |
 | `satisfiesRequirement($subject, $code, $locale)` | No outstanding requirement for that code and language. |
 | `pending($subject, $locale)` | Current mandatory versions awaiting acceptance with their policies eager loaded. |
-| `history($subject, $policy = null, $version = null, $action = null)` | History by descending `recorded_at` and `id`. Combines `Policy`, `PolicyVersion` and `PolicyAcceptanceAction` filters. |
+| `acceptanceHistory($subject, $policy = null, $version = null, $action = null)` | History by descending `recorded_at` and `id`. Combines `Policy`, `PolicyVersion` and `PolicyAcceptanceAction` filters. |
 
 Without a current version, including when a policy is inactive or deleted, `hasAcceptedCurrent()` returns false and `satisfiesRequirement()` returns true. Policies with `requires_acceptance` set to false also produce no pending items. Mandatory policies use their current settings.
 
@@ -338,7 +319,7 @@ composer -d tools/pint install
 composer lint
 ```
 
-All seven local combinations in the table passed the 95 integration tests on SQLite (3.39.2 with PHP 8.2.28 and 3.54.1 with PHP 8.3.37). Composer resolved the other seven using a simulated platform. Runs on PHP 8.1, 8.4, 8.5 and 8.6 are pending in GitHub Actions.
+All seven local combinations in the table passed the 95 integration tests on SQLite (3.39.2 with PHP 8.2.28 and 3.54.1 with PHP 8.3.37). [GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) passed all 14 matrix combinations, MariaDB 10.11 integration and concurrency tests, and the style check.
 
 For MariaDB, use a disposable local 10.11 instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Connections use UTC. Run the integration suite and both locking tests with these variables set.
 
@@ -353,6 +334,12 @@ With PHP 8.3.37 and Laravel 13.48.0, all 95 integration tests and both concurren
 Isolated Laravel 10–13 applications on PHP 8.3.37 installed the local distribution without the package's development dependencies. Checks covered provider discovery, migrations and rollback, configuration and view publishing, the contract and facade, configuration and route caches, web and API routes, PDF delivery and acceptance. Laravel 10 and 11 used dependencies locked for compatibility testing.
 
 A separate check using Laravel's S3 adapter with MinIO verified private access, draft replacement and cleanup, publication, HTTP delivery and detection of damaged or unavailable objects. AWS S3 was not tested directly.
+
+## Security and application responsibilities
+
+- Authenticate subjects and authorize each operation. Web views are public by default. The REST API requires explicit activation.
+- Protect the database, disk and temporary copies. Direct SQL and bulk operations can bypass Eloquent safeguards. PDF validation and SHA-256 checks cannot replace scanning for malicious content.
+- Provide acceptance and withdrawal interfaces, banners and cookie controls. Decide what data to retain, for how long and who can access it. Your application is responsible for regulatory compliance. The package does not guarantee it.
 
 ## Changelog
 

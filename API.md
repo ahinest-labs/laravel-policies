@@ -19,7 +19,9 @@ For example, the following entries inside `api` use the application's session gu
 'admin' => ['enabled' => true, 'middleware' => ['web', 'auth:web']],
 ```
 
-For token clients use the application's existing guard and middleware. Both private groups require a persisted Eloquent `Authenticatable` resolved by the request, even with empty middleware. The application defines the Gates in the table. Each receives the authenticated subject and optionally the current request. Missing or denied abilities return 403. No roles, grants or guards are installed. For example, an application with a boolean `can_read_policies` property can authorize catalog administration in its provider.
+For token clients use the application's existing guard and middleware. Both private groups require a persisted Eloquent `Authenticatable` resolved by the request, even with empty middleware. The application defines the Gates in the table. The package passes the authenticated subject and the current request to each Gate. A callback can omit the second parameter. Missing or denied abilities return 403. No roles, grants or guards are installed. For example, an application with a boolean `can_read_policies` property can authorize catalog administration in its provider.
+
+The `me/*` routes use only the authenticated subject. Decision queries compare both the morph type and the subject ID byte for byte. History filters only narrow that subject’s own decisions.
 
 ```php
 use Illuminate\Support\Facades\Gate;
@@ -37,11 +39,11 @@ Append each path to `/api/policies`. The first row uses the prefix alone. Prepen
 | --- | --- | --- | --- |
 | `GET /` | `index` | `locale?` • Current catalog | Public |
 | `GET {code}/{locale}` | `show` | Current version or 404 | Public |
-| `GET versions/{id}/pdf` | `pdf` | Inline PDF if enabled | Public |
-| `GET versions/{id}/download` | `download` | PDF attachment | Public |
+| `GET versions/{id}/pdf` | `pdf` | Current version PDF if `web.inline_pdf` is enabled | Public |
+| `GET versions/{id}/download` | `download` | Current version PDF as an attachment | Public |
 | `GET me/pending` | `me.pending` | `locale` • Outstanding versions | Subject |
 | `GET me/history` | `me.history` | `policy_id?`, `version_id?`, `action?`, `page?`, `per_page?` | Subject |
-| `GET me/versions/{id}` | `me.versions.show` | Latest personal decision or `null` | Subject |
+| `GET me/versions/{id}` | `me.versions.show` | Latest personal decision or `null` (current, no decision) or 404 | Subject |
 | `POST me/versions/{id}/accept` | `me.versions.accept` | `metadata?` • Accept | Subject |
 | `POST me/versions/{id}/decline` | `me.versions.decline` | `metadata?` • Decline | Subject |
 | `POST me/versions/{id}/withdraw` | `me.versions.withdraw` | `metadata?` • Withdraw acceptance | Subject |
@@ -64,12 +66,12 @@ Append each path to `/api/policies`. The first row uses the prefix alone. Prepen
 
 ## Field reference
 
-- `{id}` is the positive numeric policy or version ID indicated by the path. Use the exact version ID presented to the subject. A stale acceptance or decline returns 409. A prior acceptance can still be withdrawn. A repeated identical decision returns the existing entry under the usual domain rules. Without a personal decision, the detail endpoint returns `null` for current versions and 404 for other versions.
+- `{id}` is the positive policy or version ID indicated by the path (1–19 decimal digits, no leading zeros, within PHP’s integer range). Use the exact version ID presented to the subject. A stale acceptance or decline returns 409. A prior acceptance can still be withdrawn. A repeated identical decision returns the existing entry under the usual domain rules. Without a personal decision, the detail endpoint returns `null` for current versions and 404 for other versions.
 - In `me/versions/{id}`, the detail request and all three decision actions return the same 404 for an unknown ID, a draft, a future publication or a publication cancelled before its effective date when the subject has no personal history. Accepting or declining a publication superseded or withdrawn after its effective date still returns 409. Withdrawal requires a personal acceptance and remains idempotent.
 - For `{code}`, use `PolicyCode::segment()`. Keep ASCII letters, digits, underscores and hyphens as-is. Encode other codes as `~` followed by lowercase hexadecimal UTF-8 bytes. The JSON code is the original value. Locales such as `es`, `en-US` or `zh_Hant` are normalized without fallback.
 - `page` defaults to 1 (1–1,000,000), `per_page` to 20 (1–100). The history is newest first. Filter by `accepted`, `declined` or `withdrawn`. Version status accepts `draft`, `published`, `archived` or `withdrawn`. Policy query flags take 0 or 1. Soft-deleted policies are omitted from lists by default.
-- Policy creation requires a unique immutable `code` (100 characters) and `name` (255). Editable fields are `name`, nullable `description` (65,535 UTF-8 bytes) and JSON booleans `is_active`, `requires_acceptance`, `requires_reacceptance`. Deletion keeps the code reserved.
-- Upload a PDF as `file` using `multipart/form-data`. Creating a draft also requires `title` (255 characters), `version` (50 characters) and `locale`. Only drafts can be replaced or deleted. Publication is immediate unless given an ISO date with seconds and UTC offset, e.g. `2027-06-01T10:00:00Z`. The start must be at or after publication. Only a noncurrent publication can be archived.
+- Policy creation requires a unique immutable `code` (1–100 characters) and `name` (1–255). Editable fields are `name`, nullable `description` (up to 65,535 UTF-8 bytes) and JSON booleans `is_active`, `requires_acceptance`, `requires_reacceptance`. Deletion keeps the code reserved.
+- Upload a PDF as `file` using `multipart/form-data`. Creating a draft also requires `title` (1–255 characters), `version` (1–50 characters) and `locale`. Only drafts can be replaced or deleted. Publication is immediate unless given an ISO date with seconds and UTC offset, e.g. `2027-06-01T10:00:00Z`. The start must be at or after publication. Only a noncurrent publication can be archived.
 - `metadata` accepts a JSON array, object or null, up to 8,192 bytes once serialized by Eloquent. Keep it minimal and treat its contents as untrusted. Never send `acceptable_type`, `acceptable_id`, `user_id`, `recorded_at`, `ip_address` or `user_agent`, including inside metadata. The server supplies the time. The API reads IP and User Agent (up to 1,024 UTF-8 bytes) only when `record_ip` and `record_user_agent` respectively are enabled. Both default to false.
 
 ## SPA workflow
@@ -106,7 +108,9 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" -F 'file=@terms.pdf' \
 
 Keep the presented ID until the user decides. On 409 refresh the catalog and present the document again before submitting a fresh decision. Send application credentials and the required CSRF header for session requests. Never put tokens in URLs. Use the supplied PDF links. With bearer authentication and protected links, fetch the PDF with the authorization header. A disabled viewer returns 404 and a null `pdf` link. Download remains available. When the public group is disabled both pending links are null.
 
-Successful reads, updates, transitions and decisions return 200 with a `data` value. Creation returns 201. Deletion returns 204 with no body. A paginated history looks like this.
+PDF routes return `application/pdf` without a JSON wrapper. Public routes require the current ID for the policy and language. A superseded ID returns 404. The administrative download permits any state with the required Gate. If preparation of the verified copy fails, the API returns 503.
+
+Successful JSON reads, updates, transitions and decisions return 200 with `data`. Creating policies and drafts returns 201. Deletion returns 204 with no body, subject to the post-commit warnings below. A paginated history looks like this.
 
 ```json
 {
@@ -144,7 +148,7 @@ Errors on matched routes contain a stable `error.code` and localized `error.mess
 | --- | --- | --- |
 | 401 | `unauthenticated` | Missing persisted authenticated subject |
 | 403 | `forbidden` | Missing or denied ability |
-| 404 | `not_found` | Missing or unavailable public resource |
+| 404 | `not_found` | Resource missing or unavailable to this route or subject |
 | 409 | `conflict` | Version no longer current, state or concurrency conflict |
 | 422 | `invalid_input` | Invalid input or reserved code |
 | 429 | `rate_limited` | Rate limit exceeded |

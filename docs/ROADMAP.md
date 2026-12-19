@@ -12,10 +12,12 @@
 | 5.1 | Aprobada | Aislamiento exacto de tipos e identificadores de sujetos polimórficos. |
 | 6.1 | Aprobada | Gestión de políticas, contrato, servicio integrador, fachada y eventos tras la confirmación. |
 | 6.2 | Aprobada | Catálogo público de versiones vigentes, vistas Blade personalizables y visualización y descarga de PDF verificados. |
-| 6.3 | Implementada localmente | [API REST](../API.es.md) opcional para consulta pública, decisiones propias y administración con Gates. |
+| 6.3 | Aprobada | [API REST](../API.es.md) opcional para consulta pública, decisiones propias y administración con Gates. |
 | 7.1 | Aprobada | Revisión de seguridad y robustez, aislamiento de versiones privadas, diagnósticos y cabeceras HTTP. |
 | 7.2 | Aprobada | Rendimiento de consultas, almacenamiento de PDF e integración con discos de Laravel. |
-| 7.3 | Pendiente de CI | Matriz de 14 combinaciones con SQLite, integración y concurrencia en MariaDB 10.11, instalación desde consumidores y distribución. |
-| 8 | Pendiente | Documentación final y publicación de v1.0.0. |
+| 7.3 | Aprobada | [GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) completó las 14 combinaciones con SQLite, la integración y concurrencia en MariaDB 10.11 y el control de estilo. Se verificaron la instalación desde consumidores y la distribución. |
+| 8.1 | Aprobada | Metadatos de Composer, guías e historial bilingües y propuesta de notas de v1.0.0. |
+| 8.2 | Preparada para publicación | Cierre documental y preparación de la publicación de v1.0.0. |
+| 8.3 | Pendiente | Verificación de la instalación pública de v1.0.0 desde Packagist. |
 
 La [arquitectura](ARCHITECTURE.md) delimita las responsabilidades del paquete y del consumidor. La versión objetivo todavía no se ha publicado.
