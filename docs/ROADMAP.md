@@ -1,4 +1,4 @@
-# Plan de trabajo hacia v1.0.0
+# Plan de trabajo de v1.0.0
 
 | Fase | Estado | Alcance |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 7.2 | Aprobada | Rendimiento de consultas, almacenamiento de PDF e integración con discos de Laravel. |
 | 7.3 | Aprobada | [GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) completó las 14 combinaciones con SQLite, la integración y concurrencia en MariaDB 10.11 y el control de estilo. Se verificaron la instalación desde consumidores y la distribución. |
 | 8.1 | Aprobada | Metadatos de Composer, guías e historial bilingües y propuesta de notas de v1.0.0. |
-| 8.2 | Preparada para publicación | Cierre documental y preparación de la publicación de v1.0.0. |
-| 8.3 | Pendiente | Verificación de la instalación pública de v1.0.0 desde Packagist. |
+| 8.2 | Cerrada | Publicación de [v1.0.0 en GitHub](https://github.com/ahinest-labs/laravel-policies/releases/tag/v1.0.0) y disponibilidad estable en [Packagist](https://packagist.org/packages/ahinest/laravel-policies#v1.0.0). |
+| 8.3 | Cerrada | Instalación pública verificada en Laravel 13.48.0. Se comprobaron la distribución, el descubrimiento del proveedor, las migraciones, el contrato, la fachada, las rutas web predeterminadas y los indicadores públicos. |
 
-La [arquitectura](ARCHITECTURE.md) delimita las responsabilidades del paquete y del consumidor. La versión objetivo todavía no se ha publicado.
+Todas las fases de v1.0.0 están completas. La [verificación de la instalación pública](ARCHITECTURE.md#instalación-pública-de-v100) identifica la revisión distribuida y el entorno utilizado.

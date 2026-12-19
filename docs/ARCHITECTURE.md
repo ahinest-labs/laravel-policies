@@ -12,7 +12,7 @@ La clave `policies::messages.title` está disponible en español e inglés con e
 
 ## Validación de compatibilidad
 
-Las fases técnicas 0 a 7.3 están aprobadas. El [workflow definitivo de GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) completó satisfactoriamente las 14 combinaciones de SQLite, el trabajo de MariaDB 10.11 y la comprobación de estilo. La [matriz](../.github/workflows/tests.yml) resuelve cada fila por separado. Las versiones exactas de Laravel, Testbench y PHPUnit de la tabla corresponden a las siete ejecuciones locales. La publicación de v1.0.0 sigue pendiente.
+Las fases técnicas 0 a 7.3 están aprobadas. El [workflow definitivo de GitHub Actions](https://github.com/ahinest-labs/laravel-policies/actions/workflows/tests.yml) completó satisfactoriamente las 14 combinaciones de SQLite, el trabajo de MariaDB 10.11 y la comprobación de estilo. La [matriz](../.github/workflows/tests.yml) resuelve cada fila por separado. Las versiones exactas de Laravel, Testbench y PHPUnit de la tabla corresponden a las siete ejecuciones locales.
 
 | Laravel local | PHP validado en CI | PHP ejecutado localmente | Testbench | PHPUnit |
 | --- | --- | --- | --- | --- |
@@ -26,6 +26,14 @@ La suite usa SQLite en memoria por defecto. En el trabajo de MariaDB 10.11, Lara
 Laravel 10 y 11 carecen de soporte de seguridad. La [política de las pruebas antiguas](CODING_STANDARDS.md#laravel-10-y-11) limita las excepciones por identificador a la resolución en CI aislada y conserva visibles los avisos durante la auditoría.
 
 Las cuatro aplicaciones consumidoras instalaron por copia el contenido de una distribución local de Git, sin Testbench ni PHPUnit. En PHP 8.3.37 se verificaron el descubrimiento automático, la publicación de configuración y vistas, las cuatro rutas web y las 26 de API con todas las opciones activadas, las cachés de configuración y rutas y el ciclo de migración y reversión. El contrato y la fachada resolvieron el mismo servicio. La prueba publicó un PDF, registró su aceptación y comprobó los bytes descargados.
+
+## Instalación pública de v1.0.0
+
+La fase 8.2 se cerró con la [publicación de v1.0.0](https://github.com/ahinest-labs/laravel-policies/releases/tag/v1.0.0). En [Packagist](https://packagist.org/packages/ahinest/laravel-policies#v1.0.0), las referencias de origen y distribución corresponden al [commit `f5491c41c948b37b4ef177843b397159bdc1d3fc`](https://github.com/ahinest-labs/laravel-policies/commit/f5491c41c948b37b4ef177843b397159bdc1d3fc).
+
+Para cerrar la fase 8.3 se ejecutó `composer require ahinest/laravel-policies` en una aplicación nueva con Laravel 13.48.0, PHP 8.3.37 y Composer 2.11.4, sin repositorios locales ni referencias de desarrollo al paquete. Composer seleccionó `^1.0` e instaló v1.0.0 desde el ZIP público. Los 88 archivos instalados coincidieron byte por byte con los archivos previstos del commit. Quedaron fuera las instrucciones privadas, las pruebas, las herramientas y las dependencias instaladas.
+
+Laravel descubrió el proveedor automáticamente y resolvió el contrato y la fachada con la misma instancia de `PoliciesManager`. Las cuatro migraciones se aplicaron en SQLite. Con la configuración predeterminada se registraron las rutas web `policies.index`, `policies.show`, `policies.pdf` y `policies.download` y la API permaneció desactivada. Los 11 indicadores distintos de los dos README respondieron con HTTP 200 y contenido SVG.
 
 ## Contrato de persistencia
 
