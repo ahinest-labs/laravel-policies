@@ -7,7 +7,9 @@ permissions:
 
 jobs:
   tests:
+    name: SQLite · Laravel ${{ matrix.laravel }} · PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +40,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: dom, mbstring, xml, xmlwriter
+          extensions: dom, fileinfo, mbstring, pdo_sqlite, xml, xmlwriter
           tools: composer:2.11.4
           coverage: none
       - run: composer validate --strict
@@ -71,16 +73,81 @@ jobs:
       - name: Verificar plataforma y versiones instaladas
         run: |
           composer check-platform-reqs
+          php -r 'exit(extension_loaded("fileinfo") && in_array("sqlite", PDO::getAvailableDrivers(), true) ? 0 : 1);'
           php -r 'echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === getenv("PHP_MINOR") ? 0 : 1);'
           for pair in "laravel/framework:$LARAVEL" "orchestra/testbench:$TESTBENCH" "phpunit/phpunit:${PHPUNIT%%.*}"; do
             version=$(composer show "${pair%:*}" --format=json | jq -r '.versions[0] | ltrimstr("v")')
             echo "${pair%:*} $version"
             test "${version%%.*}" = "${pair#*:}"
           done
-      - run: composer test
+      - name: Auditar las dependencias resueltas
+        run: |
+          if [[ "$LARAVEL" != 10 && "$LARAVEL" != 11 ]]; then
+            composer audit --locked
+            exit 0
+          fi
+          status=0
+          composer audit --locked --format=json > audit.json || status=$?
+          cat audit.json
+          test "$status" -le 1
+          jq -e --arg version "$LARAVEL" --slurpfile ids .github/legacy-advisories.json '
+            (.abandoned | length) == 0 and
+            all(.advisories[][]; . as $alert |
+              (if $alert.packageName == "laravel/framework" then $ids[0].framework
+               elif $version == "10" and $alert.packageName == "nesbot/carbon" then $ids[0].carbon
+               else [] end) | index($alert.advisoryId) != null)
+          ' audit.json
+      - run: composer test -- --fail-on-skipped --fail-on-empty-test-suite
+
+  mariadb:
+    name: MariaDB 10.11 · Laravel 13 · PHP 8.3
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: laravel_policies_test
+          MARIADB_USER: policies_test
+          MARIADB_PASSWORD: policies_ci_${{ github.run_id }}_${{ github.run_attempt }}
+          TZ: UTC
+        ports:
+          - '127.0.0.1::3306'
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: dom, fileinfo, mbstring, pdo_mysql, pdo_sqlite, xml, xmlwriter
+          tools: composer:2.11.4
+          coverage: none
+      - name: Instalar y comprobar el entorno
+        run: |
+          composer update --no-interaction --prefer-dist --no-progress \
+            --with 'laravel/framework:^13.0' --with 'orchestra/testbench:^11.0' --with 'phpunit/phpunit:^12.5.8'
+          composer check-platform-reqs
+          php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 && extension_loaded("fileinfo") && in_array("mysql", PDO::getAvailableDrivers(), true) ? 0 : 1);'
+          composer show laravel/framework
+          echo "POLICIES_TEST_MARIADB_PORT=${{ job.services.mariadb.ports[3306] }}" >> "$GITHUB_ENV"
+          echo "POLICIES_TEST_MARIADB_PASSWORD=policies_ci_${{ github.run_id }}_${{ github.run_attempt }}" >> "$GITHUB_ENV"
+      - name: Integración en MariaDB
+        run: |
+          : "${POLICIES_TEST_MARIADB_PORT:?}" "${POLICIES_TEST_MARIADB_PASSWORD:?}"
+          vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/Integration
+      - name: Concurrencia entre sesiones de InnoDB
+        run: |
+          vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/PublicationLockTest.php
+          vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/AcceptanceLockTest.php
 
   style:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -92,4 +159,6 @@ jobs:
           coverage: none
       - run: composer -d tools/pint validate --strict
       - run: composer -d tools/pint install --no-interaction --prefer-dist --no-progress
+      - run: composer -d tools/pint check-platform-reqs
+      - run: composer -d tools/pint audit --locked
       - run: composer lint

@@ -36,6 +36,6 @@
     },
     "scripts": {
         "test": "phpunit",
-        "lint": "@php tools/pint/vendor/bin/pint --test src config database/migrations lang tests"
+        "lint": "@php tools/pint/vendor/bin/pint --test src config database/migrations lang routes tests"
     }
 }

@@ -18,7 +18,7 @@ El paquete almacena PDF privados y permite gestionar borradores, publicar con vi
 
 ## Requisitos y compatibilidad
 
-PHP `^8.1` con Fileinfo y Laravel 10–13. Laravel proporciona `illuminate/contracts`, `database`, `filesystem`, `http` y `support`. Usa SQLite con claves foráneas activas o MariaDB con InnoDB. La tabla recoge las pruebas de infraestructura y la matriz de CI configurada. Consulta las verificaciones funcionales en [Pruebas](#pruebas).
+PHP `^8.1` con Fileinfo y Laravel 10–13. Laravel proporciona `illuminate/contracts`, `database`, `filesystem`, `http` y `support`. Usa PDO SQLite con claves foráneas activas o PDO MySQL para MariaDB con InnoDB. La tabla distingue la suite completa ejecutada localmente en SQLite de las 14 combinaciones configuradas en CI. Consulta los resultados en [Pruebas](#pruebas).
 
 | Laravel | PHP mínimo | PHP probado localmente | PHP configurado en CI |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ PHP `^8.1` con Fileinfo y Laravel 10–13. Laravel proporciona `illuminate/contr
 | 12.77.0 | 8.2 | 8.2.28, 8.3.37 | 8.2–8.5 |
 | 13.48.0 | 8.3 | 8.3.37 | 8.3–8.6 |
 
-> **Aviso de seguridad.** Laravel 10 y 11 ya no reciben soporte de seguridad. Composer bloquea la resolución normal de estas versiones. Sus pruebas aisladas utilizan excepciones para avisos conocidos. Evita trasladar esas excepciones a las aplicaciones consumidoras. La ejecución en GitHub Actions está pendiente.
+> **Aviso de seguridad.** El [soporte de seguridad de Laravel](https://laravel.com/docs/13.x/releases#support-policy) terminó el 4 de febrero de 2025 para Laravel 10 y el 12 de marzo de 2026 para Laravel 11. Las pruebas acreditan compatibilidad funcional. Composer bloquea la resolución ordinaria de esas versiones por vulnerabilidades conocidas. Las excepciones por identificador se limitan a CI aislada. No las traslades a tu aplicación.
 
 ## Instalación local
 
@@ -338,15 +338,21 @@ composer -d tools/pint install
 composer lint
 ```
 
-Las pruebas de persistencia usan SQLite en memoria por defecto. Para MariaDB, usa una instancia local desechable con una base vacía `laravel_policies_test` y un usuario `policies_test` limitado a esa base. Define `POLICIES_TEST_MARIADB_PORT` y `POLICIES_TEST_MARIADB_PASSWORD` para el proceso de pruebas. Cada prueba ejecuta y revierte las migraciones.
+Las siete combinaciones locales de la tabla superaron las 95 pruebas de integración en SQLite (3.39.2 con PHP 8.2.28 y 3.54.1 con PHP 8.3.37). Composer resolvió las otras siete con una plataforma simulada. Su ejecución con PHP 8.1, 8.4, 8.5 y 8.6 está pendiente en GitHub Actions.
 
-Con PHP 8.3.37, las pruebas de persistencia y documentos pasaron en SQLite 3.54.1 (Laravel 10.50.5 y 13.48.0) y en MariaDB 10.11.19 (Laravel 13.48.0). Las pruebas documentales usan discos simulados. Una aplicación aislada de Laravel 13 comprobó el disco local. Una instancia aislada de MinIO con el adaptador S3 de Laravel permitió verificar el acceso privado, el reemplazo y la limpieza de borradores, la publicación, la entrega HTTP y la detección de objetos dañados o no disponibles. No se probó AWS S3.
+Para MariaDB utiliza una instancia local desechable de la serie 10.11 con una base vacía `laravel_policies_test` y un usuario `policies_test` limitado a esa base. Define `POLICIES_TEST_MARIADB_PORT` y `POLICIES_TEST_MARIADB_PASSWORD` en el proceso de pruebas. Las conexiones usan UTC. Ejecuta la integración y las dos pruebas de bloqueo con esas variables.
 
-Las pruebas de publicación pasaron en SQLite con Laravel 10.50.5 y 13.48.0, y en MariaDB con Laravel 13.48.0. La suite habitual simula instancias desactualizadas. Con el entorno aislado de MariaDB indicado, ejecuta por separado `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` para verificar la contención entre dos sesiones independientes.
+```bash
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/Integration
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/PublicationLockTest.php
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/AcceptanceLockTest.php
+```
 
-Las pruebas de aceptación cubren SQLite con Laravel 10 y 13 y MariaDB con Laravel 13. Ejecuta `php vendor/bin/phpunit tests/MariaDB/AcceptanceLockTest.php` por separado en el entorno aislado de MariaDB para comprobar que una decisión concurrente espera por el bloqueo y que un reintento tras la confirmación devuelve la entrada original.
+Con PHP 8.3.37 y Laravel 13.48.0 pasaron las 95 pruebas de integración en MariaDB 10.11.19 y las dos de concurrencia entre sesiones independientes. Estas últimas comprueban la protección de la publicación frente a cambios del borrador y el reintento idempotente de una decisión.
 
-Las pruebas de API pasaron en SQLite con Laravel 10 y 13 y en MariaDB con Laravel 13. Una aplicación Laravel 13 independiente verificó las cachés de configuración y rutas, las peticiones HTTP reales y la integridad del PDF en disco local.
+En aplicaciones aisladas de Laravel 10–13 con PHP 8.3.37 se instaló la distribución local sin las dependencias de desarrollo del paquete. Se comprobaron el descubrimiento del proveedor, las migraciones y su reversión, la publicación de configuración y vistas, el contrato y la fachada, las cachés de configuración y rutas, la web, la API, la entrega de un PDF y su aceptación. En Laravel 10 y 11 se partió de versiones de dependencias fijadas para pruebas de compatibilidad.
+
+Una comprobación independiente con el adaptador S3 de Laravel y MinIO verificó acceso privado, reemplazo y limpieza de borradores, publicación, entrega HTTP y detección de objetos dañados o no disponibles. AWS S3 no se probó directamente.
 
 ## Historial de cambios
 

@@ -26,7 +26,7 @@
 - Automatically registered migrations for SQLite and MariaDB. Run `php artisan migrate` to create the tables. Foreign keys prevent cascading deletes and the history allows repeated decisions.
 - Laravel provider discovery and optional configuration publishing with `policies-config`.
 - English and Spanish translations under a configurable namespace.
-- Infrastructure tests and a compatibility matrix targeting Laravel 10–13. Laravel 10 and 11 require isolated test exceptions for known security advisories.
+- A 14-combination PHP and Laravel 10–13 matrix with SQLite. CI includes a separate job for integration and real concurrency on MariaDB 10.11. Laravel 10 and 11 are outside security support and require specific exceptions in isolated CI.
 
 ### Changed
 

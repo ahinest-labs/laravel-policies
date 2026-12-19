@@ -18,7 +18,7 @@ The package stores private PDFs, manages drafts and supports immediate and sched
 
 ## Requirements and compatibility
 
-PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contracts`, `database`, `filesystem`, `http` and `support`. Use SQLite with foreign keys enabled or MariaDB with InnoDB. The table covers infrastructure tests and the configured CI matrix. See [Testing](#testing) for feature checks.
+PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contracts`, `database`, `filesystem`, `http` and `support`. Use PDO SQLite with foreign keys enabled or PDO MySQL for MariaDB with InnoDB. The table distinguishes full local SQLite suite runs from the 14 combinations configured in CI. See [Testing](#testing) for results.
 
 | Laravel | Minimum PHP | PHP tested locally | PHP configured in CI |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ PHP `^8.1` with Fileinfo and Laravel 10–13. Laravel provides `illuminate/contr
 | 12.77.0 | 8.2 | 8.2.28, 8.3.37 | 8.2–8.5 |
 | 13.48.0 | 8.3 | 8.3.37 | 8.3–8.6 |
 
-> **Security warning.** Laravel 10 and 11 are outside security support. Composer blocks normal dependency resolution for these versions. Their isolated tests use exceptions for known advisories. Keep these exceptions out of consumer applications. GitHub Actions runs are pending.
+> **Security warning.** [Laravel security support](https://laravel.com/docs/13.x/releases#support-policy) ended on February 4, 2025 for Laravel 10 and March 12, 2026 for Laravel 11. Tests establish functional compatibility. Composer blocks normal resolution of these versions due to known vulnerabilities. Advisory ID exceptions are limited to isolated CI. Keep them out of your application.
 
 ## Local installation
 
@@ -338,15 +338,21 @@ composer -d tools/pint install
 composer lint
 ```
 
-Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable local instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Each test runs and rolls back migrations.
+All seven local combinations in the table passed the 95 integration tests on SQLite (3.39.2 with PHP 8.2.28 and 3.54.1 with PHP 8.3.37). Composer resolved the other seven using a simulated platform. Runs on PHP 8.1, 8.4, 8.5 and 8.6 are pending in GitHub Actions.
 
-On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. An isolated MinIO instance with Laravel's S3 adapter verified private access, draft replacement and cleanup, publication, HTTP delivery and detection of damaged or unavailable objects. AWS S3 was not tested.
+For MariaDB, use a disposable local 10.11 instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Connections use UTC. Run the integration suite and both locking tests with these variables set.
 
-Publication tests passed on SQLite with Laravel 10.50.5 and 13.48.0, and on MariaDB with Laravel 13.48.0. The regular suite simulates stale instances. With the isolated MariaDB environment above, run `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` separately to check contention across two independent sessions.
+```bash
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/Integration
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/PublicationLockTest.php
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite tests/MariaDB/AcceptanceLockTest.php
+```
 
-Acceptance tests cover SQLite with Laravel 10 and 13 and MariaDB with Laravel 13. Run `php vendor/bin/phpunit tests/MariaDB/AcceptanceLockTest.php` separately in the isolated MariaDB environment to check that a competing decision waits for the lock and a retry after commit returns the original entry.
+With PHP 8.3.37 and Laravel 13.48.0, all 95 integration tests and both concurrency tests passed on MariaDB 10.11.19. The concurrency tests use independent sessions to verify that publication prevents competing draft changes and that retrying a decision is idempotent.
 
-API tests passed on SQLite with Laravel 10 and 13 and on MariaDB with Laravel 13. An independent Laravel 13 application verified configuration and route caches, real HTTP requests and PDF integrity on local storage.
+Isolated Laravel 10–13 applications on PHP 8.3.37 installed the local distribution without the package's development dependencies. Checks covered provider discovery, migrations and rollback, configuration and view publishing, the contract and facade, configuration and route caches, web and API routes, PDF delivery and acceptance. Laravel 10 and 11 used dependencies locked for compatibility testing.
+
+A separate check using Laravel's S3 adapter with MinIO verified private access, draft replacement and cleanup, publication, HTTP delivery and detection of damaged or unavailable objects. AWS S3 was not tested directly.
 
 ## Changelog
 

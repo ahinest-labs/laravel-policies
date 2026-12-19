@@ -10,6 +10,23 @@ Composer carga `Ahinest\LaravelPolicies\` desde `src/`. Laravel descubre `Provid
 
 La clave `policies::messages.title` está disponible en español e inglés con el espacio predeterminado. Al cambiarlo se debe actualizar el prefijo en las llamadas al traductor.
 
+## Validación de compatibilidad
+
+La [matriz de CI](../.github/workflows/tests.yml) resuelve las dependencias de cada fila por separado. Las siete combinaciones locales ejecutaron la suite de integración completa con SQLite. La resolución de dependencias para otro intérprete no acredita la ejecución de la suite.
+
+| Laravel | PHP configurado en CI | PHP ejecutado localmente | Testbench | PHPUnit |
+| --- | --- | --- | --- | --- |
+| 10.50.5 | 8.1, 8.2, 8.3 | 8.2.28, 8.3.37 | 8.41.1 | 10.5.67 |
+| 11.57.2 | 8.2, 8.3, 8.4 | 8.2.28, 8.3.37 | 9.20.1 | 11.5.58 |
+| 12.77.0 | 8.2, 8.3, 8.4, 8.5 | 8.2.28, 8.3.37 | 10.14.1 | 11.5.58 |
+| 13.48.0 | 8.3, 8.4, 8.5, 8.6 | 8.3.37 | 11.4.1 | 12.5.50 |
+
+La suite usa SQLite en memoria por defecto. En el trabajo de MariaDB 10.11, Laravel 13 y PHP 8.3, cada conexión emplea PDO MySQL y una sesión en UTC (`+00:00`). Las dos pruebas de bloqueo abren una segunda conexión a la misma base InnoDB. Se invocan por separado para que una prueba omitida o una selección vacía provoque un fallo. Las mediciones de rendimiento y la integración con MinIO se mantienen fuera de estos trabajos.
+
+Laravel 10 y 11 carecen de soporte de seguridad. La [política de las pruebas antiguas](CODING_STANDARDS.md#laravel-10-y-11) limita las excepciones por identificador a la resolución en CI aislada y conserva visibles los avisos durante la auditoría.
+
+Las cuatro aplicaciones consumidoras instalaron por copia el contenido de una distribución local de Git, sin Testbench ni PHPUnit. En PHP 8.3.37 se verificaron el descubrimiento automático, la publicación de configuración y vistas, las cuatro rutas web y las 26 de API con todas las opciones activadas, las cachés de configuración y rutas y el ciclo de migración y reversión. El contrato y la fachada resolvieron el mismo servicio. La prueba publicó un PDF, registró su aceptación y comprobó los bytes descargados.
+
 ## Contrato de persistencia
 
 El proveedor registra `database/migrations` con `loadMigrationsFrom()`. El consumidor ejecuta `php artisan migrate` sobre la conexión predeterminada. Las migraciones crean primero las políticas, después las versiones y finalmente las decisiones. La reversión elimina las tablas y sus datos en orden inverso. No se necesita publicar las migraciones.

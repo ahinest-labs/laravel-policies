@@ -26,7 +26,7 @@
 - Migraciones registradas automáticamente para SQLite y MariaDB. Ejecuta `php artisan migrate` para crear las tablas. Las claves foráneas impiden el borrado en cascada y el historial admite decisiones repetidas.
 - Descubrimiento del proveedor en Laravel y publicación opcional de configuración con `policies-config`.
 - Traducciones en inglés y español con espacio de nombres configurable.
-- Pruebas de infraestructura y matriz de compatibilidad para Laravel 10–13. Laravel 10 y 11 requieren excepciones en pruebas aisladas por avisos de seguridad conocidos.
+- Matriz de 14 combinaciones de PHP y Laravel 10–13 con SQLite. CI incluye un trabajo independiente para la integración y la concurrencia real en MariaDB 10.11. Laravel 10 y 11 están fuera de soporte de seguridad y requieren excepciones específicas en CI aislada.
 
 ### Cambios
 

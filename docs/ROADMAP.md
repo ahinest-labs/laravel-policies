@@ -14,8 +14,8 @@
 | 6.2 | Aprobada | Catálogo público de versiones vigentes, vistas Blade personalizables y visualización y descarga de PDF verificados. |
 | 6.3 | Implementada localmente | [API REST](../API.es.md) opcional para consulta pública, decisiones propias y administración con Gates. |
 | 7.1 | Aprobada | Revisión de seguridad y robustez, aislamiento de versiones privadas, diagnósticos y cabeceras HTTP. |
-| 7.2 | Evaluada localmente | Rendimiento de consultas, almacenamiento de PDF e integración con discos de Laravel. |
-| 7.3 | Pendiente | Verificación final de compatibilidad. |
+| 7.2 | Aprobada | Rendimiento de consultas, almacenamiento de PDF e integración con discos de Laravel. |
+| 7.3 | Pendiente de CI | Matriz de 14 combinaciones con SQLite, integración y concurrencia en MariaDB 10.11, instalación desde consumidores y distribución. |
 | 8 | Pendiente | Documentación final y publicación de v1.0.0. |
 
 La [arquitectura](ARCHITECTURE.md) delimita las responsabilidades del paquete y del consumidor. La versión objetivo todavía no se ha publicado.
