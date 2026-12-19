@@ -91,7 +91,15 @@ final class PdfDelivery
         return new StreamedResponse(static function () use ($copy, $unchanged): void {
             try {
                 if ($unchanged()) {
-                    fpassthru($copy);
+                    // Acota cada escritura incluso si un búfer de salida procesa los bytes.
+                    while (!feof($copy)) {
+                        $bytes = fread($copy, 65536);
+                        if ($bytes === false || ($bytes === '' && !feof($copy))) {
+                            throw new RuntimeException('No se pudo leer la copia verificada.');
+                        }
+
+                        echo $bytes;
+                    }
                 }
             } catch (Throwable) {
                 // Las cabeceras ya salieron. No insertar detalles internos en el cuerpo.

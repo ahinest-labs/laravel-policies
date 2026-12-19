@@ -76,7 +76,7 @@ This creates `config/policies.php` and preserves an existing file. Set `translat
 
 Use an exclusive directory outside the web root. Each path segment may contain ASCII letters, digits, hyphens and underscores. The application must authorize access and protect the disk, including Windows ACLs. Keep old disks configured when switching destinations.
 
-For S3-compatible storage, install the [Laravel S3 adapter](https://laravel.com/docs/13.x/filesystem#s3-driver-configuration) in the application. Configure a private disk in `config/filesystems.php` with the provider’s bucket, credentials, region and endpoint. Set `POLICIES_DISK` to its name. The disk must support existence checks, private writes, immediate stream reads and deletion. The package does not install the adapter.
+For S3-compatible storage, install the [Laravel S3 adapter](https://laravel.com/docs/13.x/filesystem#s3-driver-configuration) in the application. Configure a private disk in `config/filesystems.php` with the provider’s bucket, credentials, region and endpoint. Set `POLICIES_DISK` to its name. The disk must support existence checks, private writes, immediate stream reads and deletion. The package does not install the adapter. For a local MinIO endpoint, enable path-style addressing when required. Keep previously used disks configured. Each version retains its original disk. Allow enough private temporary space for one complete copy per concurrent download.
 
 ### Public access
 
@@ -340,7 +340,7 @@ composer lint
 
 Persistence tests use in-memory SQLite by default. For MariaDB, use a disposable local instance with an empty `laravel_policies_test` database and a `policies_test` user restricted to that database. Set `POLICIES_TEST_MARIADB_PORT` and `POLICIES_TEST_MARIADB_PASSWORD` for the test process. Each test runs and rolls back migrations.
 
-On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. No live S3 service was tested.
+On PHP 8.3.37, persistence and document tests passed on SQLite 3.54.1 (Laravel 10.50.5 and 13.48.0) and MariaDB 10.11.19 (Laravel 13.48.0). Document tests use simulated disks. A separate Laravel 13 application exercised the local disk. An isolated MinIO instance with Laravel's S3 adapter verified private access, draft replacement and cleanup, publication, HTTP delivery and detection of damaged or unavailable objects. AWS S3 was not tested.
 
 Publication tests passed on SQLite with Laravel 10.50.5 and 13.48.0, and on MariaDB with Laravel 13.48.0. The regular suite simulates stale instances. With the isolated MariaDB environment above, run `php vendor/bin/phpunit tests/MariaDB/PublicationLockTest.php` separately to check contention across two independent sessions.
 

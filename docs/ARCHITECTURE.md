@@ -76,6 +76,8 @@ El disco y la base de datos no comparten una transacción. Un corte de proceso, 
 
 Para S3 o servicios compatibles, la aplicación instala el adaptador de su versión de Laravel y define el disco en `config/filesystems.php`, con credenciales, región, bucket y endpoint del proveedor. Debe permitir comprobar existencia, escribir, leer y eliminar en el prefijo autorizado, mantener el acceso privado y soportar la lectura inmediata de la copia. Verificar permisos, visibilidad y compatibilidad del proveedor antes de usarlo. En Windows verificar las ACL de la raíz local, ya que los bits de permisos Unix no las representan.
 
+La comprobación con MinIO utilizó un endpoint local, direccionamiento por ruta (`use_path_style_endpoint`) y un disco privado con el adaptador S3 instalado solo en el consumidor. Se verificaron la compensación de una carga fallida y la lectura desde el disco original tras cambiar el destino de las cargas nuevas. La falta de un objeto, una alteración del mismo tamaño y la interrupción del servicio impidieron la descarga por API. Las políticas IAM, el cifrado y las particularidades de AWS S3 requieren validación en el entorno de destino.
+
 ## Publicación y terminación
 
 | Acción | Transición | Condiciones |
@@ -141,6 +143,8 @@ El ajuste funciona sobre las filas existentes en SQLite y MariaDB sin migración
 
 El método interno `VersionQueries::currentForLocale()` aplica la misma selección temporal que `current()`. Las consultas de requisitos solo consideran políticas activas, sin borrado lógico y con `requires_acceptance` verdadero. Dos subconsultas obtienen la última acción explícita y, si `requires_reacceptance` es falso, la última acción de versiones anteriores de la misma política e idioma. La primera prevalece. Si falta, un rechazo o retirada posterior en el historial anterior impide recuperar una aceptación más antigua. No se copian decisiones ni se anticipan versiones futuras. Se usan los indicadores actuales, sin reconstruir ajustes pasados. El listado valida al sujeto, consulta las versiones pendientes y carga sus políticas en bloque.
 
+En MariaDB, `DISTINCT` en la selección de requisitos evita que el optimizador fusione esa tabla derivada con la consulta exterior y evalúe las decisiones para cada fila histórica. El identificador de versión ya es único. Se conservan el orden de las decisiones, las comparaciones de identidad mediante `HEX()` y los índices existentes.
+
 ### Contexto y conservación
 
 `DecisionContext` admite IP válida IPv4 o IPv6, User Agent UTF-8 de hasta 1024 bytes y un arreglo de metadatos de hasta 8192 bytes de JSON. Las acciones reciben el contexto sin consultar HTTP. La API lo construye a partir de las opciones de privacidad. `policies.record_ip` y `policies.record_user_agent` solo se activan con el booleano verdadero. Los metadatos se guardan independientemente de esas opciones. La aplicación debe seleccionar campos permitidos, minimizar datos personales y restringir la lectura del historial.
@@ -193,16 +197,18 @@ El proveedor registra el espacio de vistas `policies` con `loadViewsFrom()`. Si 
 
 | Ruta GET predeterminada | Nombre | Operación |
 | --- | --- | --- |
-| `/policies` | `policies.index` | `currentAll()` y filtro opcional `?locale=es`. |
+| `/policies` | `policies.index` | Catálogo vigente con filtro opcional `?locale=es`. |
 | `/policies/{code}/{locale}` | `policies.show` | `current()` y ficha pública. |
 | `/policies/{code}/{locale}/pdf` | `policies.pdf` | Visualización nativa si `web.inline_pdf` es verdadero. |
 | `/policies/{code}/{locale}/download` | `policies.download` | Descarga como adjunto independientemente del visor. |
 
 `PolicyCode::segment()` conserva cadenas no vacías formadas por letras ASCII, dígitos, guiones y guiones bajos. Las demás se representan mediante `~` seguido de los bytes UTF-8 en hexadecimal minúsculo. `decode()` rechaza formas alternativas, tamaños excesivos y codificaciones inválidas. El código nunca se usa como ruta de archivo. Se comprueba su igualdad exacta frente a la fila para impedir que una intercalación insensible introduzca alias. El idioma sigue la normalización de `DocumentPath` sin sustituciones.
 
-El listado filtra la colección vigente y carga las políticas activas en bloque desde la conexión de escritura. Las vistas reciben arreglos con título, nombre del tipo, idioma, etiqueta de versión, fecha UTC y parámetros de enlace. Los textos se escapan con Blade. La aplicación puede sustituir las cuatro plantillas bajo `resources/views/vendor/policies`. El idioma de la interfaz depende de Laravel y es independiente del idioma del documento.
+Con el servicio predeterminado, el catálogo por idioma aplica el filtro de `VersionQueries::currentForLocale()` en SQL antes de hidratar los modelos. Los contratos personalizados conservan su selección mediante `currentAll()`. En ambos casos se comprueba la igualdad estricta del idioma y se cargan las políticas activas en bloque desde la conexión de escritura. Las vistas reciben arreglos con título, nombre del tipo, idioma, etiqueta de versión, fecha UTC y parámetros de enlace. Los textos se escapan con Blade. La aplicación puede sustituir las cuatro plantillas bajo `resources/views/vendor/policies`. El idioma de la interfaz depende de Laravel y es independiente del idioma del documento.
 
 ### Integridad y carrera con la retirada
+
+La entrega lee la copia verificada en bloques de hasta 64 KiB. Así se limita el tamaño de cada escritura cuando PHP procesa la salida con un búfer. Si la aplicación o un intermediario retiene el cuerpo completo, necesita memoria adicional.
 
 1. `PdfController` resuelve la versión pública y delega en `PdfDelivery`, que abre el origen una vez con `readDocument($version->id)`. `PdfStorage::verifiedCopy()` copia hasta el tamaño esperado a un archivo temporal y comprueba el final del origen con una lectura adicional. Cierra el origen incluso ante errores. Verifica los bytes y el SHA-256 de la copia con la misma función que usa la publicación.
 2. Se vuelve a consultar la vigencia tras preparar la copia. La ausencia, alteración, indisponibilidad o sustitución del documento impide responder con su contenido. Se devuelve un 404 sin detalles del almacenamiento. Para HEAD se cierra la copia sin transmitir el cuerpo.
@@ -218,7 +224,7 @@ El proveedor carga `routes/api.php` mediante `loadRoutesFrom()` cuando `api.enab
 
 `AcceptanceQueries::historyQuery()` reutiliza los predicados de identidad exacta y los filtros del historial para paginar en SQL. La consulta personal de una versión histórica requiere una decisión propia. La decisión se registra sobre el ID presentado, con la comprobación de vigencia de la acción y sin cambios en las reglas de retirada.
 
-`PublicVersions::byId()` exige coincidencia con la publicación vigente. `PdfDelivery` comparte la copia verificada y vuelve a comprobar identidad, ubicación y huella antes de enviar el documento. La descarga administrativa admite documentos no vigentes con `policies.versions.view`. En la API un fallo al preparar el PDF devuelve 503 y la web conserva su respuesta 404.
+`PublicVersions::byId()` obtiene idioma y código en una consulta y exige que el ID coincida con la publicación vigente. Cada comprobación vuelve a leer los datos desde la conexión de escritura. `PdfDelivery` comparte la copia verificada y vuelve a comprobar identidad, ubicación y huella antes de enviar el documento. La descarga administrativa admite documentos no vigentes con `policies.versions.view`. En la API un fallo al preparar el PDF devuelve 503 y la web conserva su respuesta 404.
 
 `ApiErrors` traduce fallos sin serializar las excepciones. Si tras la confirmación falla un evento o la limpieza documental, devuelve 200 con `committed=true`, `retryable=false` y advertencias diferenciadas. Una compensación fallida sin escritura confirmada mantiene la respuesta de error.
 

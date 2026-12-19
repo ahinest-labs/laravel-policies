@@ -32,6 +32,7 @@ use Illuminate\Http\UploadedFile;
  * - publish(), archive() y withdrawVersion() controlan la publicación.
  * - verifyDocument() y readDocument() acceden al PDF privado.
  * - current(), currentAll(), scheduled() y versions() consultan las publicaciones.
+ * - currentForLocale() limita el catálogo público antes de hidratar los modelos.
  * - accept(), decline() y withdrawAcceptance() registran decisiones.
  * - latestDecision() y acceptanceHistory() consultan el historial.
  * - hasAccepted() y hasAcceptedCurrent() comprueban aceptaciones explícitas.
@@ -192,6 +193,17 @@ final class PoliciesManager implements PoliciesContract
     public function currentAll(?DateTimeInterface $at = null): Collection
     {
         return $this->versions->currentAll($at);
+    }
+
+    /**
+     * Conserva el orden del catálogo aplicando el idioma en la consulta de vigencia.
+     *
+     * @internal
+     * @return Collection<int, PolicyVersion>
+     */
+    public function currentForLocale(string $locale): Collection
+    {
+        return $this->versions->currentForLocale($locale)->orderBy('policy_id')->orderBy('locale')->get();
     }
 
     /**

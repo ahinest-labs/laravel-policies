@@ -30,6 +30,8 @@
 
 ### Cambios
 
+- El catálogo predeterminado filtra el idioma en SQL. Se reducen las consultas al entregar documentos por ID y las evaluaciones de decisiones históricas al consultar requisitos y pendientes en MariaDB. No se requieren migraciones.
+- La entrega de PDF envía la copia verificada en bloques de hasta 64 KiB para limitar el pico de memoria al procesar la salida.
 - Los códigos de política son inmutables tras la creación en las escrituras de instancia Eloquent. `DocumentCleanupException::$committed` identifica la limpieza posterior a un cambio confirmado.
 - Las instancias persistidas de `PolicyAcceptance` rechazan cambios y eliminaciones. La lectura y la escritura de `recorded_at` usan UTC. Las decisiones no requieren cambios de esquema.
 - Usa `PublishVersion` y `EndPublication` para las transiciones. Las escrituras ordinarias de instancia se limitan a borradores. Las fechas de negocio usan UTC con precisión de segundos.

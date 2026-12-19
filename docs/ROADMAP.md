@@ -13,8 +13,9 @@
 | 6.1 | Aprobada | Gestión de políticas, contrato, servicio integrador, fachada y eventos tras la confirmación. |
 | 6.2 | Aprobada | Catálogo público de versiones vigentes, vistas Blade personalizables y visualización y descarga de PDF verificados. |
 | 6.3 | Implementada localmente | [API REST](../API.es.md) opcional para consulta pública, decisiones propias y administración con Gates. |
-| 7.1 | Verificada localmente | Revisión de seguridad y robustez, aislamiento de versiones privadas, diagnósticos y cabeceras HTTP. |
-| 7.2 y 7.3 | Pendientes | Ampliación de pruebas y verificación de compatibilidad. |
+| 7.1 | Aprobada | Revisión de seguridad y robustez, aislamiento de versiones privadas, diagnósticos y cabeceras HTTP. |
+| 7.2 | Evaluada localmente | Rendimiento de consultas, almacenamiento de PDF e integración con discos de Laravel. |
+| 7.3 | Pendiente | Verificación final de compatibilidad. |
 | 8 | Pendiente | Documentación final y publicación de v1.0.0. |
 
 La [arquitectura](ARCHITECTURE.md) delimita las responsabilidades del paquete y del consumidor. La versión objetivo todavía no se ha publicado.

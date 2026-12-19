@@ -208,7 +208,12 @@ final class ApiTest extends PersistenceTestCase
         config(['policies.web.inline_pdf' => false]);
         $this->getJson($show)->assertJsonPath('data.links.pdf', null);
         $this->get($url . '/pdf')->assertNotFound();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
         self::assertSame(MinimalPdf::CONTENT, $this->get($url . '/download')->assertOk()->streamedContent());
+        DB::disableQueryLog();
+        // Tres comprobaciones de vigencia por ID y una apertura del documento.
+        self::assertCount(10, DB::getQueryLog());
         $pending = $this->get($url . '/download')->assertOk();
         $this->publish($policy, '3');
         self::assertSame('', $pending->streamedContent());

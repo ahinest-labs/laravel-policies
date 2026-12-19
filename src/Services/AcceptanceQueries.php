@@ -183,7 +183,9 @@ final class AcceptanceQueries
             ->whereColumn('prior.published_at', '<=', 'policy_acceptances.recorded_at')
             ->whereColumn('prior.effective_at', '<=', 'policy_acceptances.recorded_at');
 
-        $required = $this->versions->currentForLocale($locale, $code)
+        // DISTINCT impide que MariaDB fusione la subconsulta y evalúe decisiones por cada
+        // versión histórica antes de seleccionar las vigentes. El id ya identifica cada fila.
+        $required = $this->versions->currentForLocale($locale, $code)->distinct()
             ->join('policies as requirements', 'requirements.id', '=', 'policy_versions.policy_id')
             ->where('requirements.requires_acceptance', true)
             ->select('policy_versions.id')->selectSub($explicit, 'current_action')->selectSub($previous, 'prior_action');

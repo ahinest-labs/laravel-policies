@@ -35,6 +35,7 @@ use Throwable;
  * - testPdf() verifica cabeceras, contenido y desactivación del visor.
  * - testUnavailableFiles() rechaza archivos ausentes o alterados y oculta los errores.
  * - testSnapshot() verifica el cierre del origen y la identidad de los bytes servidos.
+ * - testBufferedDownload() comprueba que el búfer recibe bloques de tamaño limitado.
  * - testEffectiveChange() cambia la vigencia durante la lectura y antes del envío.
  * - testSecurityPdfDiagnostics() comprueba los fallos antes y después de enviar las cabeceras.
  * - remote() simula el acceso secuencial a un almacenamiento externo.
@@ -125,7 +126,13 @@ final class PublicWebTest extends PersistenceTestCase
         DB::disableQueryLog();
         self::assertSame(2, $count);
         self::assertCount($count, DB::getQueryLog());
+
+        $locales = [];
+        PolicyVersion::retrieved(static function (PolicyVersion $version) use (&$locales): void {
+            $locales[] = $version->locale;
+        });
         $this->get('/policies?locale=EN')->assertOk()->assertSee('English terms')->assertDontSee('Castellano');
+        self::assertSame(['en', 'en'], $locales);
         $this->get('/policies?locale=fr')->assertOk()->assertDontSee('English terms')->assertDontSee('Castellano');
         $this->get('/policies?locale[]=en')->assertNotFound();
         $this->get('/policies?locale=bad!')->assertNotFound();
@@ -242,6 +249,36 @@ final class PublicWebTest extends PersistenceTestCase
         $this->get('/policies/terms/es/download')->assertNotFound()->assertContent('');
         $this->remote()->shouldReceive('readStream')->once()->andThrow(new RuntimeException('secret/private.pdf'));
         $this->get('/policies/terms/es/pdf')->assertNotFound()->assertContent('');
+    }
+
+    /**
+     * Amplía el espacio anterior a la tabla de referencias y ajusta su posición en el PDF.
+     */
+    public function testBufferedDownload(): void
+    {
+        $content = str_replace(
+            ["\nxref\n", "startxref\n184\n"],
+            ["\n" . str_repeat(" \n", 75000) . "xref\n", "startxref\n150184\n"],
+            MinimalPdf::CONTENT
+        );
+        $file = UploadedFile::fake()->createWithContent('terms.pdf', $content);
+        $this->api->publish($this->api->createDraft($this->policy->id, 'Terms', '1', 'es', $file));
+        $response = $this->get('/policies/terms/es/download')->assertOk();
+
+        $chunks = [];
+        ob_start(static function (string $bytes) use (&$chunks): string {
+            $chunks[] = $bytes;
+
+            return '';
+        }, 1);
+        try {
+            $response->sendContent();
+        } finally {
+            ob_end_clean();
+        }
+
+        self::assertSame($content, implode('', $chunks));
+        self::assertLessThanOrEqual(65536, max(array_map('strlen', $chunks)));
     }
 
     /**

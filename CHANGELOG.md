@@ -30,6 +30,8 @@
 
 ### Changed
 
+- The default catalog filters by language in SQL. Document delivery by ID uses fewer queries, and requirement and pending checks on MariaDB evaluate fewer historical decisions. No migration is required.
+- PDF delivery sends the verified copy in blocks of up to 64 KiB to limit peak memory during output processing.
 - Policy codes are immutable after creation on Eloquent instance writes. `DocumentCleanupException::$committed` identifies cleanup after a confirmed change.
 - Persisted `PolicyAcceptance` instances reject edits and deletion. `recorded_at` is read and written in UTC. No schema change is needed for decisions.
 - Use `PublishVersion` and `EndPublication` for transitions. Ordinary instance writes are restricted to drafts. Business dates use UTC at second precision.

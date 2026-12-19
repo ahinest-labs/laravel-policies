@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Ahinest\LaravelPolicies\Http;
 
 use Ahinest\LaravelPolicies\Contracts\PoliciesContract;
+use Ahinest\LaravelPolicies\Models\Policy;
 use Ahinest\LaravelPolicies\Models\PolicyVersion;
 use Ahinest\LaravelPolicies\Services\DocumentPath;
+use Ahinest\LaravelPolicies\Services\PoliciesManager;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -58,7 +60,11 @@ final class PublicVersions
             }
         }
 
-        $versions = $this->policies->currentAll();
+        // Los contratos personalizados conservan su propia selección. La igualdad estricta
+        // posterior también protege frente a intercalaciones insensibles del motor.
+        $versions = $filter !== null && $this->policies instanceof PoliciesManager
+            ? $this->policies->currentForLocale($filter)
+            : $this->policies->currentAll();
         if ($filter !== null) {
             $versions = $versions->whereStrict('locale', $filter);
         }
@@ -99,13 +105,15 @@ final class PublicVersions
      */
     public function byId(Request $request, int $id): ?PolicyVersion
     {
-        $candidate = PolicyVersion::onWriteConnection()->find($id);
-        $policy = $candidate?->policy()->useWritePdo()->first();
-        if ($policy === null) {
+        // Obtener solo la clave pública. La subconsulta de Policy respeta el borrado lógico.
+        $candidate = PolicyVersion::onWriteConnection()->select('locale')
+            ->addSelect(['policy_code' => Policy::query()->select('code')->whereColumn('policies.id', 'policy_versions.policy_id')])
+            ->find($id);
+        if ($candidate?->policy_code === null) {
             return null;
         }
 
-        $current = $this->current($request, PolicyCode::segment($policy->code), $candidate->locale);
+        $current = $this->current($request, PolicyCode::segment($candidate->policy_code), $candidate->locale);
 
         return $current?->id === $id ? $current : null;
     }
